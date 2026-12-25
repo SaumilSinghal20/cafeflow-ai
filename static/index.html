@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brew &amp; Bean, Agra — Specialty Coffee, Bakes &amp; Slow Mornings</title>
+<meta name="description" content="Brew & Bean is a fictional demo specialty cafe on Fatehabad Road, Agra. Signature Taj Spanish Iced Latte, matcha, bakes, table reservations and offers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+/* Photo fallback: local copies are primary; if they are unavailable
+   (e.g. text-only deploys), swap to the same Pexels photos on their CDN.
+   Sources/credits: static/img/CREDITS.md */
+(function () {
+  var P = "https://images.pexels.com/photos/";
+  var Q = ".jpeg?auto=compress&cs=tinysrgb&w=1200";
+  var map = {
+    "hero-interior.jpg": P + "12389014/pexels-photo-12389014" + Q,
+    "iced-latte.jpg": P + "9454726/pexels-photo-9454726" + Q,
+    "croissant.jpg": P + "35135152/pexels-photo-35135152" + Q,
+    "friends.jpg": P + "12191303/pexels-photo-12191303" + Q,
+    "friends2.jpg": P + "4920888/pexels-photo-4920888" + Q,
+    "cappuccino.jpg": P + "2112749/pexels-photo-2112749" + Q,
+    "chai.jpg": P + "5947062/pexels-photo-5947062" + Q,
+    "sandwich.jpg": P + "31402793/pexels-photo-31402793" + Q,
+    "pasta.jpg": P + "19098019/pexels-photo-19098019.png?auto=compress&cs=tinysrgb&w=800",
+    "barista.jpg": P + "312420/pexels-photo-312420" + Q,
+    "matcha.jpg": P + "32713603/pexels-photo-32713603" + Q,
+    "brownie.jpg": P + "9778158/pexels-photo-9778158" + Q,
+    "study.jpg": P + "4442096/pexels-photo-4442096" + Q
+  };
+  window.__cafeflowPhotoFallback = map;
+  document.addEventListener("error", function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== "IMG" || t.dataset.fbk) return;
+    var name = (t.getAttribute("src") || "").split("/").pop();
+    if (map[name]) { t.dataset.fbk = "1"; t.src = map[name]; }
+  }, true);
+})();
+</script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <a class="brand" href="#top">Brew <span>&amp;</span> Bean</a>
+  <nav aria-label="Main">
+    <a href="#signature">Signature</a>
+    <a href="#menu">Menu</a>
+    <a href="#offers">Offers</a>
+    <a href="#reserve">Reserve</a>
+    <button id="listToggle" class="list-toggle" type="button" aria-label="Your list">Your list <span id="listCount">0</span></button>
+    <button id="ownerToggle" class="btn ghost small" type="button">Owner login</button>
+  </nav>
+</header>
+
+<!-- ------------------------------------------------------------ HERO -->
+<section class="hero" id="top">
+  <div class="hero-copy reveal in">
+    <p class="eyebrow">Fatehabad Road · Tajganj, Agra</p>
+    <h1>Slow coffee,<br><em>golden light,</em><br>no rush.</h1>
+    <p class="lede">A specialty cafe for study grinds, first dates and long catch-ups — built around our signature <strong>Taj Spanish Iced Latte</strong>.</p>
+    <div class="hero-cta">
+      <a class="btn" href="#reserve">Reserve a table</a>
+      <a class="btn ghost" href="#signature">Meet the signature</a>
+    </div>
+    <p class="hero-offer" id="heroOffer">Loading today's offer…</p>
+    <ul class="hero-meta">
+      <li>Open 10 AM – 11 PM</li>
+      <li>Free Wi-Fi</li>
+      <li>Fresh bakes daily</li>
+    </ul>
+  </div>
+  <div class="hero-media" aria-hidden="false">
+    <figure class="hero-main parallax" data-parallax="0.06">
+      <img src="/img/hero-interior.jpg" alt="Sunlight falling across wooden tables inside a plant-filled cafe" fetchpriority="high">
+    </figure>
+    <figure class="hero-card parallax" data-parallax="-0.10">
+      <img src="/img/iced-latte.jpg" alt="Espresso being poured over milk and ice for an iced latte">
+      <figcaption><span>Our signature</span>Taj Spanish Iced Latte · ₹320</figcaption>
+    </figure>
+    <figure class="hero-chip parallax" data-parallax="0.14">
+      <img src="/img/matcha.jpg" alt="Iced matcha latte in a tall glass beside a bamboo whisk">
+    </figure>
+  </div>
+</section>
+
+<div class="marquee" aria-hidden="true">
+  <div class="marquee-track">
+    <span>Spanish latte</span><i>·</i><span>Strawberry matcha</span><i>·</i><span>Basque cheesecake</span><i>·</i><span>Vietnamese cold brew</span><i>·</i><span>Butter croissants</span><i>·</i><span>Cold brew tonic</span><i>·</i>
+    <span>Spanish latte</span><i>·</i><span>Strawberry matcha</span><i>·</i><span>Basque cheesecake</span><i>·</i><span>Vietnamese cold brew</span><i>·</i><span>Butter croissants</span><i>·</i><span>Cold brew tonic</span><i>·</i>
+  </div>
+</div>
+
+<main>
+  <!-- -------------------------------------------------------- SIGNATURE -->
+  <section id="signature" class="section signature">
+    <div class="sig-media reveal">
+      <img src="/img/iced-latte.jpg" alt="Double espresso cascading into cold milk over ice" loading="lazy">
+      <span class="sig-badge">Our signature</span>
+    </div>
+    <div class="sig-copy reveal">
+      <p class="eyebrow">The one people come back for</p>
+      <h2>Taj Spanish<br>Iced Latte</h2>
+      <p>Double espresso poured slow over condensed milk and silky cold milk, finished over clear ice. Sweet first, then the coffee lands. It is the drink most regulars order without looking at the menu.</p>
+      <ul class="sig-notes">
+        <li><strong>Double shot</strong> house espresso blend</li>
+        <li><strong>Condensed milk</strong> for that Spanish sweetness</li>
+        <li><strong>Best with</strong> a butter croissant, morning light</li>
+      </ul>
+      <div class="sig-row">
+        <span class="sig-price">₹320</span>
+        <a class="btn" href="#reserve">Reserve &amp; try it</a>
+      </div>
+      <div class="sig-second">
+        <img src="/img/brownie.jpg" alt="Burnt-top basque cheesecake with a molten centre" loading="lazy">
+        <div>
+          <h3>And for dessert — Basque Cheesecake</h3>
+          <p>Burnt top, molten centre, barely sweet. Baked in small batches. <strong>₹360</strong></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ VIBE -->
+  <section id="vibe" class="section">
+    <div class="section-head reveal">
+      <p class="eyebrow">Tell us the plan</p>
+      <h2>What's your vibe today?</h2>
+    </div>
+    <div class="vibe-tabs reveal" role="tablist" aria-label="Choose your vibe">
+      <button type="button" class="vibe-tab active" data-vibe="study" role="tab" aria-selected="true">Study grind</button>
+      <button type="button" class="vibe-tab" data-vibe="date" role="tab" aria-selected="false">Date</button>
+      <button type="button" class="vibe-tab" data-vibe="friends" role="tab" aria-selected="false">Catch-up with friends</button>
+      <button type="button" class="vibe-tab" data-vibe="quick" role="tab" aria-selected="false">Quick caffeine</button>
+    </div>
+    <div class="vibe-panel reveal" id="vibePanel" aria-live="polite"></div>
+  </section>
+
+  <!-- ------------------------------------------------------------ MENU -->
+  <section id="menu" class="section">
+    <div class="section-head reveal">
+      <p class="eyebrow">Brewed, baked, plated</p>
+      <h2>The menu</h2>
+      <p class="muted">Specialty coffee, matcha, small-batch bakes and an all-day kitchen. Everything below is made to order.</p>
+    </div>
+    <div class="menu-tabs reveal" role="tablist" aria-label="Menu categories">
+      <button type="button" class="menu-tab active" data-filter="All">All</button>
+      <button type="button" class="menu-tab" data-filter="Signature">Signature</button>
+      <button type="button" class="menu-tab" data-filter="Coffee">Coffee</button>
+      <button type="button" class="menu-tab" data-filter="Cold &amp; Matcha">Cold &amp; Matcha</button>
+      <button type="button" class="menu-tab" data-filter="Bakes &amp; Desserts">Bakes &amp; Desserts</button>
+      <button type="button" class="menu-tab" data-filter="All-Day Kitchen">All-Day Kitchen</button>
+    </div>
+    <div id="menuGrid" class="menu-grid"></div>
+  </section>
+
+  <!-- --------------------------------------------------------- GALLERY -->
+  <section class="section gallery-section">
+    <div class="section-head reveal">
+      <p class="eyebrow">Inside Brew &amp; Bean</p>
+      <h2>Mornings look like this</h2>
+    </div>
+    <div class="gallery reveal" id="gallery">
+      <figure><img src="/img/barista.jpg" alt="Barista pouring steamed milk into latte art" loading="lazy"><figcaption>Every cup, poured by hand</figcaption></figure>
+      <figure><img src="/img/friends.jpg" alt="Friends laughing over coffee at a cafe counter" loading="lazy"><figcaption>The catch-up table</figcaption></figure>
+      <figure><img src="/img/croissant.jpg" alt="Golden butter croissant beside a cup of coffee" loading="lazy"><figcaption>Baked before you wake up</figcaption></figure>
+      <figure><img src="/img/study.jpg" alt="Student with a laptop and coffee by a cafe window" loading="lazy"><figcaption>Window seats for deep work</figcaption></figure>
+      <figure><img src="/img/friends2.jpg" alt="A group of friends sharing coffee around a round table" loading="lazy"><figcaption>Sundays, sorted</figcaption></figure>
+      <figure><img src="/img/chai.jpg" alt="Masala chai with cinnamon and star anise" loading="lazy"><figcaption>Chai, spiced properly</figcaption></figure>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------- OFFERS -->
+  <section id="offers" class="section">
+    <div class="section-head reveal">
+      <p class="eyebrow">From the owner, to you</p>
+      <h2>Today's offers</h2>
+    </div>
+    <div id="offersGrid" class="grid reveal"></div>
+  </section>
+
+  <!-- --------------------------------------------------------- RESERVE -->
+  <section id="reserve" class="section two-col">
+    <div class="reveal">
+      <p class="eyebrow">Save your corner</p>
+      <h2>Reserve a table</h2>
+      <p class="muted">Pick a date and time. If a slot is full, we'll tell you instantly — no double bookings, no waiting at the door. Tap a slot below to select it.</p>
+      <div id="availability" class="availability"></div>
+      <figure class="side-photo">
+        <img src="/img/friends2.jpg" alt="Friends gathered around a cafe table with coffee" loading="lazy">
+      </figure>
+    </div>
+    <form id="reserveForm" class="card reveal">
+      <label>Name <input name="name" required placeholder="Your name" autocomplete="name"></label>
+      <label>Phone <input name="phone" required placeholder="98XXXXXXXX" autocomplete="tel" inputmode="tel"></label>
+      <div class="form-row">
+        <label>Date <input name="date" type="date" required></label>
+        <label>Time <select name="time" id="timeSelect" required></select></label>
+      </div>
+      <label>Guests <input name="party_size" type="number" min="1" max="20" value="2" required></label>
+      <button class="btn wide" type="submit">Confirm reservation</button>
+      <p class="form-msg" id="reserveMsg"></p>
+    </form>
+  </section>
+
+  <!-- ---------------------------------------------------------- REDEEM -->
+  <section class="section two-col">
+    <div class="reveal">
+      <p class="eyebrow">Got a code?</p>
+      <h2>Redeem a coupon</h2>
+      <p class="muted">Coupon codes are created by the cafe owner. Private offers only work for eligible customers — that's what keeps them special.</p>
+    </div>
+    <form id="redeemForm" class="card reveal">
+      <label>Coupon code <input name="coupon_code" required placeholder="e.g. WEEKEND20" style="text-transform:uppercase"></label>
+      <label>Phone <input name="phone" required placeholder="Your phone" inputmode="tel"></label>
+      <button class="btn wide" type="submit">Redeem</button>
+      <p class="form-msg" id="redeemMsg"></p>
+    </form>
+  </section>
+
+  <!-- -------------------------------------------------------- FEEDBACK -->
+  <section id="feedback" class="section two-col">
+    <div class="reveal">
+      <p class="eyebrow">Straight to the owner</p>
+      <h2>How was your visit?</h2>
+      <p class="muted">Loved the Spanish latte? Croissant not flaky enough? Your feedback lands directly on the owner's dashboard.</p>
+      <figure class="side-photo">
+        <img src="/img/cappuccino.jpg" alt="Cappuccino with leaf latte art on a wooden table" loading="lazy">
+      </figure>
+    </div>
+    <form id="feedbackForm" class="card reveal">
+      <label>Name <input name="name" placeholder="Your name" autocomplete="name"></label>
+      <label>Phone <input name="phone" placeholder="98XXXXXXXX" inputmode="tel"></label>
+      <div class="rating-field">
+        <span class="rating-label" id="ratingLabel">Your rating</span>
+        <div class="stars" role="radiogroup" aria-labelledby="ratingLabel">
+          <button type="button" class="star" data-value="1" aria-label="1 star">★</button>
+          <button type="button" class="star" data-value="2" aria-label="2 stars">★</button>
+          <button type="button" class="star" data-value="3" aria-label="3 stars">★</button>
+          <button type="button" class="star" data-value="4" aria-label="4 stars">★</button>
+          <button type="button" class="star" data-value="5" aria-label="5 stars">★</button>
+        </div>
+        <input type="hidden" name="rating" id="ratingInput" value="5">
+      </div>
+      <label>Comment <textarea name="comment" rows="3" placeholder="Tell us more"></textarea></label>
+      <button class="btn wide" type="submit">Send feedback</button>
+      <p class="form-msg" id="feedbackMsg"></p>
+    </form>
+  </section>
+
+  <!-- ---------------------------------------------------------- OWNER -->
+  <section id="ownerPanel" class="section owner hidden">
+    <div class="section-head">
+      <p class="eyebrow">CafeFlow AI</p>
+      <h2>Owner dashboard <span class="badge">demo</span></h2>
+    </div>
+    <form id="loginForm" class="card inline">
+      <label>Username <input name="username" value="owner"></label>
+      <label>Password <input name="password" type="password" value="cafeflow-demo"></label>
+      <button class="btn" type="submit">Login</button>
+      <p class="form-msg" id="loginMsg"></p>
+    </form>
+
+    <div id="dashboard" class="hidden">
+      <div id="metrics" class="metrics"></div>
+
+      <div class="card">
+        <h3>Ask your cafe anything</h3>
+        <form id="askForm" class="ask-row">
+          <input name="query" placeholder="e.g. recent 5 reservations · who has not visited in 45 days · today's feedback">
+          <button class="btn" type="submit">Ask</button>
+        </form>
+        <div class="chips">
+          <button type="button" data-q="recent 5 reservations">recent 5 reservations</button>
+          <button type="button" data-q="who has not visited in 45 days">inactive 45 days</button>
+          <button type="button" data-q="today's feedback">today's feedback</button>
+          <button type="button" data-q="repeat vs new customers this month">repeat vs new</button>
+          <button type="button" data-q="top offer redemptions">top offer redemptions</button>
+        </div>
+        <p id="askAnswer"></p>
+        <p class="muted small" id="askQueryRan"></p>
+        <div id="askRows" class="table-wrap"></div>
+      </div>
+
+      <div class="card">
+        <h3>Create an offer banner from a prompt</h3>
+        <p class="muted">Type the offer. <strong>You</strong> set the coupon code — the system never invents one.</p>
+        <form id="bannerForm">
+          <label>Prompt <input name="prompt" value="20% off on all coffees this weekend, cozy vibe"></label>
+          <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. COFFEE20"></label>
+          <div class="row">
+            <button class="btn ghost" type="button" id="previewBtn">Preview banner</button>
+            <button class="btn" type="submit">Publish to website</button>
+          </div>
+          <p class="form-msg" id="bannerMsg"></p>
+        </form>
+        <div class="banner-previews">
+          <figure><canvas id="bannerWide" width="960" height="540"></canvas><figcaption>Website 16:9 · <a href="#" id="dlWide">download PNG</a></figcaption></figure>
+          <figure><canvas id="bannerSquare" width="640" height="640"></canvas><figcaption>Square (Instagram/WhatsApp) · <a href="#" id="dlSquare">download PNG</a></figcaption></figure>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Bring back inactive customers</h3>
+        <form id="campaignForm">
+          <label>Not visited in (days) <input name="inactive_days" type="number" value="45" min="7"></label>
+          <label>Discount % <input name="discount_percent" type="number" value="20" min="1" max="90"></label>
+          <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. COMEBACK20"></label>
+          <label>Valid for (days) <input name="valid_days" type="number" value="14" min="1"></label>
+          <button class="btn" type="submit">Send mock WhatsApp campaign</button>
+          <p class="form-msg" id="campaignMsg"></p>
+        </form>
+        <div id="inactiveList" class="table-wrap"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="card"><h3>Latest reservations</h3><div id="resList" class="table-wrap"></div></div>
+        <div class="card"><h3>Latest feedback</h3><div id="fbList" class="table-wrap"></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="footer-grid">
+    <div>
+      <p class="brand">Brew <span>&amp;</span> Bean</p>
+      <p>12, Fatehabad Road, Tajganj, Agra<br>Open 10 AM – 11 PM, all days</p>
+    </div>
+    <div>
+      <p><strong>Visit</strong></p>
+      <p><a href="#menu">Menu</a> · <a href="#signature">Signature</a> · <a href="#reserve">Reserve</a> · <a href="#offers">Offers</a></p>
+    </div>
+    <div>
+      <p>Brew &amp; Bean is a fictional demo cafe. All customers are synthetic; WhatsApp sending is mocked.</p>
+      <p>Built with CafeFlow AI — Python stdlib + SQLite, zero paid services.</p>
+    </div>
+  </div>
+  <div class="footer-word" aria-hidden="true">Brew &amp; Bean</div>
+</footer>
+
+<div id="chatWidget">
+  <div id="chatBox" class="hidden">
+    <div class="chat-head">
+      <strong>Brew &amp; Bean</strong>
+      <span>Usually replies instantly</span>
+    </div>
+    <div id="chatLog"><p class="bot">Hi! Ask me about the menu, timings, location, reservations or offers.</p></div>
+    <div class="chat-quick">
+      <button type="button" data-chat="What is your signature item?">Signature item?</button>
+      <button type="button" data-chat="What are your timings?">Timings</button>
+      <button type="button" data-chat="Any offers today?">Today's offers</button>
+      <button type="button" data-chat="Do you have wifi?">Wi-Fi?</button>
+    </div>
+    <form id="chatForm"><input name="message" placeholder="Type a message…" autocomplete="off" aria-label="Chat message"><button class="btn" type="submit">Send</button></form>
+  </div>
+  <button id="chatToggle" class="btn chat-toggle" type="button" aria-expanded="false">Chat with us</button>
+</div>
+
+<div id="listDrawer" class="list-drawer hidden" aria-live="polite">
+  <div class="list-head"><strong>Your list</strong><button type="button" id="listClose" aria-label="Close list">×</button></div>
+  <div id="listItems"><p class="muted">Tap + on any menu item to save it for your visit.</p></div>
+  <p class="list-total" id="listTotal"></p>
+  <a class="btn wide" href="#reserve" id="listReserve">Reserve &amp; try these</a>
+</div>
+<div id="toast" class="toast hidden" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>
