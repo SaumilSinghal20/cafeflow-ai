@@ -33,7 +33,7 @@ Owner demo login: **owner / cafeflow-demo** (local demo only; override with
 Run tests:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v   # 57 tests
+.venv/bin/python -m unittest discover -s tests -v   # 60 tests
 ```
 
 ## Stack (chosen for reliability + zero cost)

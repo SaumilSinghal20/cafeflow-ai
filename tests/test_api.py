@@ -473,3 +473,46 @@ class TestCustomerAuth(ApiTestBase):
         self.assertEqual(self.client.get("/api/owner/metrics").status_code, 200)
         # Customer still signed in alongside owner.
         self.assertEqual(self.client.get("/api/auth/customer/me").status_code, 200)
+
+
+class TestStaffAuthAudit(ApiTestBase):
+    """Every owner/kitchen/counter endpoint must 401 unauthenticated."""
+    STAFF_ENDPOINTS = [
+        ("GET", "/api/owner/metrics"), ("GET", "/api/owner/reservations"),
+        ("GET", "/api/owner/feedback"), ("GET", "/api/owner/inactive"),
+        ("GET", "/api/owner/messages"), ("POST", "/api/owner/ask"),
+        ("POST", "/api/owner/banners/parse"), ("POST", "/api/owner/banners/publish"),
+        ("POST", "/api/owner/campaigns"), ("GET", "/api/owner/orders"),
+        ("GET", "/api/owner/tables"), ("GET", "/api/owner/reservations/suspicious"),
+        ("POST", "/api/owner/reservations/1/no-show"),
+        ("POST", "/api/owner/reservations/cancel-source"),
+        ("GET", "/api/kitchen/orders"), ("POST", "/api/kitchen/orders/1/accept"),
+        ("GET", "/api/kitchen/service-requests"),
+        ("POST", "/api/kitchen/service-requests/1/resolve"),
+        ("GET", "/api/counter/orders"), ("POST", "/api/counter/orders/1/cash"),
+    ]
+
+    def test_all_staff_endpoints_require_auth(self):
+        for method, path in self.STAFF_ENDPOINTS:
+            r = self.client.open(path, method=method, json={})
+            self.assertEqual(r.status_code, 401, f"{method} {path} -> {r.status_code}")
+
+    def test_customer_session_does_not_unlock_staff(self):
+        self.sign_in("9812341250")
+        for method, path in self.STAFF_ENDPOINTS:
+            r = self.client.open(path, method=method, json={})
+            self.assertEqual(r.status_code, 401, f"{method} {path} -> {r.status_code}")
+
+    def test_admin_page_served_and_public_page_has_no_owner_panel(self):
+        r = self.client.get("/admin")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Owner dashboard", r.get_data(as_text=True))
+        home = self.client.get("/").get_data(as_text=True)
+        self.assertNotIn('id="ownerPanel"', home)
+        self.assertIn('href="/admin"', home)
+        # Section order: floor -> reserve -> signature -> menu -> gallery
+        # -> offers -> feedback -> contact
+        order = [home.index(f'id="{s}"') for s in
+                 ["floor", "reserve", "signature", "menu", "gallery",
+                  "offers", "feedback", "contact"]]
+        self.assertEqual(order, sorted(order))

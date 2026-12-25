@@ -316,7 +316,7 @@ G1, B1–B3 + secret token), `table_sessions`, `orders`, `order_items`
   confirm immediately, my-reservations/cancel isolation, my-orders by
   phone, consent toggle. Cafe timezone Asia/Kolkata everywhere
   (`core.today()/cafe_now()`) — Render runs UTC, which previously let a
-  past IST date book at 3 AM IST. 57 tests pass.
+  past IST date book at 3 AM IST. 60 tests pass.
 - **B4 Staff roles + real payments** — `staff_users` with hashed passwords,
   role decorator, Razorpay test mode + webhook signature verification,
   cashier screen, receipts, audit log.
@@ -389,3 +389,12 @@ New endpoints: `POST /api/reservations/<id>/confirm`,
 `POST /api/owner/reservations/cancel-source`.
 Reservation create now returns `status: "hold"` + `hold_expires_at`
 (+ demo-only `demo_confirm_code`); frontend auto-confirms in demo.
+
+## Final frontend phase
+
+- `/admin` route serves the owner dashboard; public index/app.js contain no
+  owner panel or owner API calls. Auth audit: all 14 owner + 6 kitchen/counter
+  endpoints carry `@owner_required` (login/logout open by design); tests assert
+  401 unauthenticated and with a customer session for every one.
+- Public section order enforced by test: floor, reserve, signature, menu,
+  gallery, offers, feedback, contact.

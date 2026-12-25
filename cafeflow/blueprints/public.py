@@ -21,6 +21,11 @@ def index():
     return send_from_directory(STATIC, "index.html")
 
 
+@bp.get("/admin")
+def admin_page():
+    return send_from_directory(STATIC, "admin.html")
+
+
 @bp.get("/order")
 def order_page():
     return send_from_directory(STATIC, "order.html")

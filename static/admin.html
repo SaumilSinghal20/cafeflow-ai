@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner dashboard — Brew &amp; Bean</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+(function(){try{var q=new URLSearchParams(location.search).get("theme");var t=(q==="dark"||q==="light")?q:localStorage.getItem("cafeflow-theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/ops.css">
+</head>
+<body>
+<header class="ops-topbar">
+  <a class="brand" href="/">Brew <span>&amp;</span> Bean</a>
+  <nav class="ops-nav" aria-label="Staff">
+    <a href="/admin" class="active">Dashboard</a>
+    <a href="/kitchen">Kitchen</a>
+    <a href="/counter">Counter</a>
+    <a href="/">Website</a>
+    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 15.2A8.8 8.8 0 0 1 8.8 3.4a.7.7 0 0 0-.9-.9 10.2 10.2 0 1 0 13.6 13.6.7.7 0 0 0-.9-.9Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.2 4.2l2.8 1.4-1.4 1.4L4.2 4.2Zm15.6 15.6-2.8-1.4 1.4-1.4 1.4 2.8Zm0-15.6-1.4 2.8L17 5.6l2.8-1.4ZM4.2 19.8l1.4-2.8L7 18.4l-2.8 1.4Z"/></svg>
+    </button>
+  </nav>
+</header>
+<main>
+<section id="ownerPanel" class="section owner">
+    <div class="section-head">
+      <p class="eyebrow">CafeFlow AI</p>
+      <h2>Owner dashboard <span class="badge">demo</span></h2>
+    </div>
+    <form id="loginForm" class="card inline">
+      <label>Username <input name="username" value="owner"></label>
+      <label>Password <input name="password" type="password" value="cafeflow-demo"></label>
+      <button class="btn" type="submit">Login</button>
+      <p class="form-msg" id="loginMsg"></p>
+    </form>
+
+    <div id="dashboard" class="hidden">
+      <div id="metrics" class="metrics"></div>
+
+      <div class="card">
+        <h3>Today's table orders</h3>
+        <p class="muted">QR orders from the floor. Kitchen screen: <a href="/kitchen">/kitchen</a> · Counter: <a href="/counter">/counter</a> · Customer demo: <a href="/order">/order</a></p>
+        <div id="ordersSummary"><p class="muted">Loading…</p></div>
+      </div>
+
+      <div class="card">
+        <h3>Table QR codes</h3>
+        <p class="muted">Print one per table. Each code opens ordering for that exact table — the token inside stops fake orders from home. Demo tokens rotate when the free-tier database reseeds.</p>
+        <div id="qrGrid" class="qr-grid"></div>
+        <p style="margin-top:1rem"><button class="btn ghost small" type="button" onclick="window.print()">Print QR sheet</button></p>
+      </div>
+
+      <div class="card">
+        <h3>Suspicious reservations</h3>
+        <p class="muted">Anti-prank watch: expired holds, no-shows and one source booking for many phones.</p>
+        <div id="suspiciousList"><p class="muted">Loading…</p></div>
+      </div>
+
+      <div class="card">
+        <h3>Ask your cafe anything</h3>
+        <form id="askForm" class="ask-row">
+          <input name="query" placeholder="e.g. recent 5 reservations · who has not visited in 45 days · today's feedback">
+          <button class="btn" type="submit">Ask</button>
+        </form>
+        <div class="chips">
+          <button type="button" data-q="recent 5 reservations">recent 5 reservations</button>
+          <button type="button" data-q="who has not visited in 45 days">inactive 45 days</button>
+          <button type="button" data-q="today's feedback">today's feedback</button>
+          <button type="button" data-q="repeat vs new customers this month">repeat vs new</button>
+          <button type="button" data-q="top offer redemptions">top offer redemptions</button>
+        </div>
+        <p id="askAnswer"></p>
+        <p class="muted small" id="askQueryRan"></p>
+        <div id="askRows" class="table-wrap"></div>
+      </div>
+
+      <div class="card">
+        <h3>Create an offer banner from a prompt</h3>
+        <p class="muted">Type the offer. <strong>You</strong> set the coupon code — the system never invents one.</p>
+        <form id="bannerForm">
+          <label>Prompt <input name="prompt" value="20% off on all coffees this weekend, cozy vibe"></label>
+          <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. COFFEE20"></label>
+          <div class="row">
+            <button class="btn ghost" type="button" id="previewBtn">Preview banner</button>
+            <button class="btn" type="submit">Publish to website</button>
+          </div>
+          <p class="form-msg" id="bannerMsg"></p>
+        </form>
+        <div class="banner-previews">
+          <figure><canvas id="bannerWide" width="960" height="540"></canvas><figcaption>Website 16:9 · <a href="#" id="dlWide">download PNG</a></figcaption></figure>
+          <figure><canvas id="bannerSquare" width="640" height="640"></canvas><figcaption>Square (Instagram/WhatsApp) · <a href="#" id="dlSquare">download PNG</a></figcaption></figure>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Bring back inactive customers</h3>
+        <form id="campaignForm">
+          <label>Not visited in (days) <input name="inactive_days" type="number" value="45" min="7"></label>
+          <label>Discount % <input name="discount_percent" type="number" value="20" min="1" max="90"></label>
+          <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. COMEBACK20"></label>
+          <label>Valid for (days) <input name="valid_days" type="number" value="14" min="1"></label>
+          <button class="btn" type="submit">Send mock WhatsApp campaign</button>
+          <p class="form-msg" id="campaignMsg"></p>
+        </form>
+        <div id="inactiveList" class="table-wrap"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="card"><h3>Latest reservations</h3><div id="resList" class="table-wrap"></div></div>
+        <div class="card"><h3>Latest feedback</h3><div id="fbList" class="table-wrap"></div></div>
+      </div>
+    </div>
+  </section>
+
+</main>
+<script src="/ops.js"></script>
+<script src="/vendor/qrcode.min.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>

@@ -6,7 +6,17 @@ const rupees = (paise) => "₹" + (paise / 100).toLocaleString("en-IN",
   { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  let r;
+  try {
+    r = await fetch(path, { headers: { "Content-Type": "application/json" },
+                            signal: ctrl.signal, ...opts });
+  } catch (e) {
+    throw new Error(e.name === "AbortError"
+      ? "Server is waking up — please retry in a moment."
+      : "Could not reach the cafe server. Please retry.");
+  } finally { clearTimeout(timer); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = new Error(data.error || `Request failed (${r.status})`);

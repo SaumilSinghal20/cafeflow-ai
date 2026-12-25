@@ -3,8 +3,8 @@
    No gradients, no glass, no stickers: photography, type, whitespace, motion. */
 :root{
   --bone:#f3ecdd; --bone-2:#eadfc8; --paper:#fbf7ec; --ink:#221610; --ink-2:#4c3a2b;
-  --muted:#7d6b57; --green:#1d4633; --green-2:#2c5f47; --espresso:#1a110a;
-  --caramel:#a9761f; --butter:#e9c46a; --line:#ddd0b4; --line-dark:#3a2a1c;
+  --muted:#6f5d47; --green:#1d4633; --green-2:#2c5f47; --espresso:#1a110a;
+  --caramel:#8a5f14; --butter:#e9c46a; --line:#ddd0b4; --line-dark:#3a2a1c;
   --serif:"Fraunces",Georgia,"Times New Roman",serif;
   --sans:"Instrument Sans",-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;
   --ease:cubic-bezier(.22,.61,.21,1);
@@ -586,3 +586,49 @@ html[data-theme="dark"] .list-item button{color:#f0a08e}
 .demo-code{border:1px dashed var(--caramel);background:var(--bone-2);border-radius:10px;
   padding:.8rem 1rem;margin:.8rem 0;font-size:.95rem}
 .demo-code strong{font-family:var(--serif);font-size:1.4rem;letter-spacing:.18em}
+
+
+/* final-phase: signature pairings/ritual merge, chips, sticky reserve, a11y */
+.sig-pairings{display:grid;grid-template-columns:1fr 1fr;gap:.4rem 1.4rem;margin:1.4rem 0}
+.sig-pairings p{margin:0;font-size:.95rem;color:#e8dcc2}
+.sig-pairings strong{color:var(--butter);font-family:var(--serif)}
+.sig-ritual{list-style:none;display:flex;gap:1.4rem;flex-wrap:wrap;padding:0;margin:0 0 1.4rem}
+.sig-ritual li{font-size:.92rem;color:#e8dcc2}
+.sig-ritual span{color:var(--butter);font-weight:700;margin-right:.4rem}
+.table-chips{display:none;gap:.5rem;flex-wrap:wrap;margin-top:1rem}
+.table-chips button{min-width:48px;min-height:44px;padding:.55rem .9rem;border-radius:999px;
+  border:1.5px solid var(--line);background:var(--paper);color:var(--ink);
+  font-family:var(--sans);font-weight:700;cursor:pointer}
+.table-chips button[aria-pressed="true"]{background:var(--caramel);border-color:var(--caramel);color:#fff}
+.sticky-reserve{display:none}
+.plan-table:focus-visible{outline:3px solid var(--caramel);outline-offset:2px}
+.plan-table:focus-visible .top{fill:var(--butter)}
+img{aspect-ratio:auto}
+.filmstrip img,.mood figure img{aspect-ratio:11/8;object-fit:cover;width:100%}
+.retry-box{border:1px solid var(--caramel);background:var(--bone-2);border-radius:10px;
+  padding:1rem 1.2rem;display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
+@media (max-width:720px){
+  .table-chips{display:flex}
+  .sticky-reserve{display:block;position:fixed;left:1rem;right:5.5rem;bottom:1rem;z-index:65;
+    background:var(--green);color:#fdf8ec;text-align:center;padding:.95rem 1rem;
+    border-radius:999px;font-weight:700;text-decoration:none;
+    box-shadow:0 16px 36px rgba(34,22,16,.35)}
+  html[data-theme="dark"] .sticky-reserve{background:#2c5f47}
+  .sig-pairings{grid-template-columns:1fr}
+}
+@media (max-width:400px){
+  .topbar nav{gap:.7rem}
+  .topbar nav>a{display:none}
+  .brand{font-size:1.35rem}
+}
+@media (max-width:720px){
+  #chatWidget{bottom:5.4rem}
+  .sticky-reserve{right:1rem}
+}
+@media (max-width:480px){
+  .list-toggle{font-size:0}
+  .list-toggle span{font-size:.85rem}
+  .topbar{gap:.5rem;padding-inline:.9rem}
+  #ownerToggle{display:none}
+  #signInToggle{padding:.5rem .8rem}
+}
