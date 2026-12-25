@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -39,6 +39,9 @@
   }, true);
 })();
 </script>
+<script>
+(function(){try{var q=new URLSearchParams(location.search).get("theme");var t=(q==="dark"||q==="light")?q:localStorage.getItem("cafeflow-theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -49,6 +52,11 @@
     <a href="#menu">Menu</a>
     <a href="#offers">Offers</a>
     <a href="#reserve">Reserve</a>
+    <a href="#contact">Contact</a>
+    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 15.2A8.8 8.8 0 0 1 8.8 3.4a.7.7 0 0 0-.9-.9 10.2 10.2 0 1 0 13.6 13.6.7.7 0 0 0-.9-.9Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.2 4.2l2.8 1.4-1.4 1.4L4.2 4.2Zm15.6 15.6-2.8-1.4 1.4-1.4 1.4 2.8Zm0-15.6-1.4 2.8L17 5.6l2.8-1.4ZM4.2 19.8l1.4-2.8L7 18.4l-2.8 1.4Z"/></svg>
+    </button>
     <button id="listToggle" class="list-toggle" type="button" aria-label="Your list">Your list <span id="listCount">0</span></button>
     <button id="ownerToggle" class="btn ghost small" type="button">Owner login</button>
   </nav>
@@ -57,9 +65,9 @@
 <!-- ------------------------------------------------------------ HERO -->
 <section class="hero" id="top">
   <div class="hero-copy reveal in">
-    <p class="eyebrow">Fatehabad Road · Tajganj, Agra</p>
-    <h1>Slow coffee,<br><em>golden light,</em><br>no rush.</h1>
-    <p class="lede">A specialty cafe for study grinds, first dates and long catch-ups — built around our signature <strong>Taj Spanish Iced Latte</strong>.</p>
+    <p class="eyebrow" id="heroEyebrow">Fatehabad Road · Tajganj, Agra</p>
+    <h1 id="heroTitle">Slow coffee,<br><em>golden light,</em><br>no rush.</h1>
+    <p class="lede" id="heroLede">A specialty cafe for study grinds, first dates and long catch-ups — built around our signature <strong>Taj Spanish Iced Latte</strong>.</p>
     <div class="hero-cta">
       <a class="btn" href="#reserve">Reserve a table</a>
       <a class="btn ghost" href="#signature">Meet the signature</a>
@@ -73,11 +81,11 @@
   </div>
   <div class="hero-media" aria-hidden="false">
     <figure class="hero-main parallax" data-parallax="0.06">
-      <img src="/img/hero-interior.jpg" alt="Sunlight falling across wooden tables inside a plant-filled cafe" fetchpriority="high">
+      <img id="heroMainImg" src="/img/hero-interior.jpg" alt="Sunlight falling across wooden tables inside a plant-filled cafe" fetchpriority="high">
     </figure>
     <figure class="hero-card parallax" data-parallax="-0.10">
-      <img src="/img/iced-latte.jpg" alt="Espresso being poured over milk and ice for an iced latte">
-      <figcaption><span>Our signature</span>Taj Spanish Iced Latte · ₹320</figcaption>
+      <img id="heroCardImg" src="/img/iced-latte.jpg" alt="Espresso being poured over milk and ice for an iced latte">
+      <figcaption><span id="heroCardLabel">Our signature</span><span id="heroCardText">Taj Spanish Iced Latte · ₹320</span></figcaption>
     </figure>
     <figure class="hero-chip parallax" data-parallax="0.14">
       <img src="/img/matcha.jpg" alt="Iced matcha latte in a tall glass beside a bamboo whisk">
@@ -92,6 +100,42 @@
   </div>
 </div>
 
+
+<section class="pulse" aria-label="Cafe right now">
+  <div><span class="pulse-dot" aria-hidden="true"></span><strong id="pulseOpen">Checking hours…</strong><small>10 AM – 11 PM · Fatehabad Road</small></div>
+  <div><strong id="pulseOffer">Today's offer loading</strong><small>Set by the owner</small></div>
+  <div><strong id="pulseWait">Kitchen wait · demo estimate</strong><small>Based on time of day</small></div>
+  <div><strong id="pulseSlots">Reservation slots loading</strong><small>From live availability</small></div>
+</section>
+
+<section id="day" class="day-section">
+  <div class="section-head reveal">
+    <p class="eyebrow">01 · A day at Brew &amp; Bean</p>
+    <h2>One cafe,<br><em>four kinds of light.</em></h2>
+    <p class="muted">Drag through the day. The room, the order and the right table change with the hour.</p>
+  </div>
+  <div class="day-stage reveal">
+    <figure class="day-photo"><img id="dayImg" src="/img/croissant.jpg" alt="Morning coffee and croissant in cafe light"><figcaption id="dayCaption">Morning · first bakes</figcaption></figure>
+    <div class="day-copy">
+      <p class="day-time" id="dayTime">10:00 AM</p>
+      <h3 id="dayTitle">Morning, golden and unhurried</h3>
+      <p id="dayBody">Croissants are still warm, the espresso machine is finding its rhythm, and the window tables catch the best light in Agra.</p>
+      <ul class="day-picks" id="dayPicks"></ul>
+      <p class="day-table"><span>Best seat</span><strong id="dayTable">Window two-seater</strong></p>
+      <div class="day-slider-wrap">
+        <div class="day-labels"><span>10 AM</span><span>1 PM</span><span>5 PM</span><span>8 PM</span><span>11 PM</span></div>
+        <input id="daySlider" type="range" min="10" max="23" step="0.5" value="10" aria-label="Preview the cafe by time of day">
+        <div class="day-moods" role="group" aria-label="Time of day">
+          <button type="button" data-day-hour="10.5">Morning</button>
+          <button type="button" data-day-hour="14">Afternoon</button>
+          <button type="button" data-day-hour="18">Evening</button>
+          <button type="button" data-day-hour="21.5">Night</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <main>
   <!-- -------------------------------------------------------- SIGNATURE -->
   <section id="signature" class="section signature">
@@ -100,7 +144,7 @@
       <span class="sig-badge">Our signature</span>
     </div>
     <div class="sig-copy reveal">
-      <p class="eyebrow">The one people come back for</p>
+      <p class="eyebrow">02 · The one people come back for</p>
       <h2>Taj Spanish<br>Iced Latte</h2>
       <p>Double espresso poured slow over condensed milk and silky cold milk, finished over clear ice. Sweet first, then the coffee lands. It is the drink most regulars order without looking at the menu.</p>
       <ul class="sig-notes">
@@ -122,10 +166,30 @@
     </div>
   </section>
 
+
+  <!-- ----------------------------------------------------------- RITUAL -->
+  <section id="ritual" class="section ritual">
+    <div class="section-head reveal">
+      <p class="eyebrow">The ritual</p>
+      <h2>Beans, pour,<br><em>first sip.</em></h2>
+    </div>
+    <div class="ritual-grid">
+      <figure class="ritual-media reveal">
+        <img id="ritualImg" src="/img/barista.jpg" alt="Barista preparing coffee at Brew and Bean" loading="lazy">
+        <figcaption id="ritualCaption">01 · The beans</figcaption>
+      </figure>
+      <div class="ritual-steps">
+        <article class="ritual-step reveal" data-ritual="0"><span>01</span><h3>Beans, ground to order</h3><p>Small lots, rested after roasting, ground only when your order lands. Nothing sits stale in the hopper.</p></article>
+        <article class="ritual-step reveal" data-ritual="1"><span>02</span><h3>The pour, slow and exact</h3><p>Double espresso over condensed milk and cold milk — poured in a thin stream so the layers hold before they marry.</p></article>
+        <article class="ritual-step reveal" data-ritual="2"><span>03</span><h3>First sip, no phone</h3><p>Sweet first, coffee second, ice-cold all the way down. This is the part regulars plan their mornings around.</p></article>
+      </div>
+    </div>
+  </section>
+
   <!-- ------------------------------------------------------------ VIBE -->
   <section id="vibe" class="section">
     <div class="section-head reveal">
-      <p class="eyebrow">Tell us the plan</p>
+      <p class="eyebrow">03 · Tell us the plan</p>
       <h2>What's your vibe today?</h2>
     </div>
     <div class="vibe-tabs reveal" role="tablist" aria-label="Choose your vibe">
@@ -140,7 +204,7 @@
   <!-- ------------------------------------------------------------ MENU -->
   <section id="menu" class="section">
     <div class="section-head reveal">
-      <p class="eyebrow">Brewed, baked, plated</p>
+      <p class="eyebrow">04 · Brewed, baked, plated</p>
       <h2>The menu</h2>
       <p class="muted">Specialty coffee, matcha, small-batch bakes and an all-day kitchen. Everything below is made to order.</p>
     </div>
@@ -180,6 +244,23 @@
     <div id="offersGrid" class="grid reveal"></div>
   </section>
 
+
+  <!-- ------------------------------------------------------------ SEATS -->
+  <section id="seats" class="section">
+    <div class="section-head reveal">
+      <p class="eyebrow">05 · Choose your corner</p>
+      <h2>Where will you sit?</h2>
+      <p class="muted">Pick a seat type and we will carry the preference into your reservation.</p>
+    </div>
+    <div class="seat-grid reveal" role="radiogroup" aria-label="Seat preference">
+      <button type="button" class="seat-card selected" data-seat="Window light" role="radio" aria-checked="true"><img src="/img/study.jpg" alt="Window seat with laptop and coffee" loading="lazy"><strong>Window light</strong><span>For reading, writing and watching Fatehabad Road go by.</span></button>
+      <button type="button" class="seat-card" data-seat="Corner date" role="radio" aria-checked="false"><img src="/img/friends.jpg" alt="Two people talking over coffee" loading="lazy"><strong>Corner date</strong><span>Softer light, lower voices, dessert within reach.</span></button>
+      <button type="button" class="seat-card" data-seat="Study plug-point" role="radio" aria-checked="false"><img src="/img/hero-interior.jpg" alt="Cafe tables with chairs and plants" loading="lazy"><strong>Study plug-point</strong><span>Wi-Fi, charging and permission to stay for chapter four.</span></button>
+      <button type="button" class="seat-card" data-seat="Group table" role="radio" aria-checked="false"><img src="/img/friends2.jpg" alt="Friends around a group cafe table" loading="lazy"><strong>Group table</strong><span>Round table, shared plates, order in rounds.</span></button>
+    </div>
+    <p class="seat-note" id="seatNote">Seat preference: <strong>Window light</strong> — added to your reservation below.</p>
+  </section>
+
   <!-- --------------------------------------------------------- RESERVE -->
   <section id="reserve" class="section two-col">
     <div class="reveal">
@@ -198,6 +279,7 @@
         <label>Date <input name="date" type="date" required></label>
         <label>Time <select name="time" id="timeSelect" required></select></label>
       </div>
+      <label>Seat preference <input name="seat_preference" id="seatPreference" value="Window light" readonly></label>
       <label>Guests <input name="party_size" type="number" min="1" max="20" value="2" required></label>
       <button class="btn wide" type="submit">Confirm reservation</button>
       <p class="form-msg" id="reserveMsg"></p>
@@ -247,6 +329,34 @@
       <button class="btn wide" type="submit">Send feedback</button>
       <p class="form-msg" id="feedbackMsg"></p>
     </form>
+  </section>
+
+
+  <!-- --------------------------------------------------------- CONTACT -->
+  <section id="contact" class="section contact">
+    <div class="section-head reveal">
+      <p class="eyebrow">06 · Find us</p>
+      <h2>Come say hello.</h2>
+      <p class="muted">Fatehabad Road, Tajganj — five minutes from the Taj Mahal east gate. Walk in, or reserve and we will keep your corner.</p>
+    </div>
+    <div class="contact-grid reveal">
+      <a class="contact-card" href="https://instagram.com/brewbean.agra" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1" class="fill"/></svg>
+        <span>Instagram</span><strong>@brewbean.agra</strong><small>Daily bakes, new drinks, golden-hour tables</small>
+      </a>
+      <a class="contact-card" href="https://www.google.com/maps/search/?api=1&query=Fatehabad+Road+Tajganj+Agra" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-5.5 7-11a7 7 0 1 0-14 0c0 5.5 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>
+        <span>Location</span><strong>Fatehabad Road, Tajganj, Agra</strong><small>Open in Google Maps</small>
+      </a>
+      <a class="contact-card" href="mailto:hello@brewbean.in">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>
+        <span>Email</span><strong>hello@brewbean.in</strong><small>Parties, bulk bakes and feedback</small>
+      </a>
+      <a class="contact-card" href="tel:+919876543210">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>
+        <span>Call / WhatsApp</span><strong>+91 98765 43210</strong><small>Open 10 AM – 11 PM, all days</small>
+      </a>
+    </div>
   </section>
 
   <!-- ---------------------------------------------------------- OWNER -->
@@ -326,11 +436,13 @@
   <div class="footer-grid">
     <div>
       <p class="brand">Brew <span>&amp;</span> Bean</p>
-      <p>12, Fatehabad Road, Tajganj, Agra<br>Open 10 AM – 11 PM, all days</p>
+      <p>Fatehabad Road, Tajganj, Agra<br>Open 10 AM – 11 PM, all days</p>
+      <p class="footer-contact"><a href="https://instagram.com/brewbean.agra" target="_blank" rel="noopener">@brewbean.agra</a><br><a href="mailto:hello@brewbean.in">hello@brewbean.in</a><br><a href="tel:+919876543210">+91 98765 43210</a></p>
     </div>
     <div>
       <p><strong>Visit</strong></p>
-      <p><a href="#menu">Menu</a> · <a href="#signature">Signature</a> · <a href="#reserve">Reserve</a> · <a href="#offers">Offers</a></p>
+      <p><a href="#day">A day here</a> · <a href="#menu">Menu</a> · <a href="#signature">Signature</a> · <a href="#reserve">Reserve</a> · <a href="#contact">Contact</a></p>
+      <p><a href="https://www.google.com/maps/search/?api=1&query=Fatehabad+Road+Tajganj+Agra" target="_blank" rel="noopener">Get directions</a></p>
     </div>
     <div>
       <p>Brew &amp; Bean is a fictional demo cafe. All customers are synthetic; WhatsApp sending is mocked.</p>

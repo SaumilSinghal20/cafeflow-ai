@@ -34,6 +34,7 @@ function renderMenu(filter = "All") {
         <span class="menu-cat">${esc(m.category)}</span>
         <h3>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}</h3>
         <p class="menu-desc">${esc(m.desc || "")}</p>
+        <p class="menu-notes">${esc(menuNote(m))}</p>
         <div class="menu-foot">
           <span class="menu-price">₹${m.price}</span>
           <button type="button" class="add-btn ${visitList.has(m.item) ? "added" : ""}" data-add="${esc(m.item)}"
@@ -43,6 +44,10 @@ function renderMenu(filter = "All") {
     </article>`).join("");
   document.querySelectorAll("[data-add]").forEach((b) =>
     b.addEventListener("click", () => toggleListItem(b.dataset.add)));
+}
+function menuNote(m){
+  const notes={"Taj Spanish Iced Latte":"tasting note · condensed milk, cocoa finish","Vietnamese Cold Brew":"tasting note · dark, sweet, slow","Basque Cheesecake":"tasting note · caramelised top, molten centre","Strawberry Matcha":"tasting note · ceremonial matcha, strawberry milk","Dirty Matcha":"tasting note · grassy matcha, espresso edge","Cold Brew Tonic":"tasting note · orange peel, bright bitterness","Butter Croissant":"baked at dawn · laminated over two days"};
+  return notes[m.item] || (m.category==="Coffee" ? "house espresso blend · oat milk on request" : m.category==="All-Day Kitchen" ? "made to order · ask for Jain / less spicy" : "small batch · made to order");
 }
 function toggleListItem(name) {
   const item = MENU.find((m) => m.item === name); if (!item) return;
@@ -127,12 +132,16 @@ function renderOffers(offers) {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(`Code ${b.dataset.copy} copied`); }
     catch { toast(`Your code is ${b.dataset.copy}`); }
   }));
+  const pulseOffer=$("#pulseOffer"); if(pulseOffer) pulseOffer.textContent=offers.length?`${offers[0].title} · ${offers[0].coupon_code}`:"No live offer today";
   $("#heroOffer").textContent = offers.length
     ? `Live offer: ${offers[0].title} — use code ${offers[0].coupon_code} (till ${offers[0].ends_on})`
     : "Fresh coffee, warm croissants, quiet corners.";
 }
 async function loadAvailability(date) {
   const data = await api(`/api/availability?date=${date}`);
+  const todayStr=new Date().toISOString().slice(0,10);
+  if(date===todayStr){const open=data.slots.filter(x=>x.covers_left>0);const seats=open.reduce((a,x)=>a+Math.max(x.covers_left,0),0);
+    const el=$("#pulseSlots"); if(el) el.textContent=open.length?`${open.length} reservation slots left today · ${seats} seats`:"Reservations full today — walk-ins welcome";}
   $("#availability").innerHTML = data.slots.map((s) =>
     `<button type="button" data-slot="${s.time}" ${s.covers_left <= 0 ? "disabled" : ""}>${s.time} · ${Math.max(s.covers_left, 0)} seats left</button>`).join("");
   document.querySelectorAll("[data-slot]").forEach((b) => b.addEventListener("click", () => {
@@ -144,10 +153,11 @@ async function loadAvailability(date) {
 $("#reserveForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
+  const seatPreference=f.seat_preference; delete f.seat_preference;
   f.party_size = Number(f.party_size);
   try {
     const r = await post("/api/reservations", f);
-    toast("Table reserved — see you soon"); msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}.`, true);
+    toast("Table reserved — see you soon"); msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}${seatPreference?` · seat preference: ${seatPreference}`:""}.`, true);
     loadAvailability(f.date);
   } catch (err) { msg($("#reserveMsg"), err.message, false); }
 });
@@ -378,3 +388,87 @@ window.addEventListener("pointermove", (e) => { if (drag) gallery.scrollLeft = d
 window.addEventListener("pointerup", () => { drag = null; });
 
 loadCafe().catch((e) => console.error(e));
+
+
+/* ------------------------------------------------- theme, day, ritual, seats, pulse */
+function syncThemeButton(){
+  const dark=document.documentElement.dataset.theme==="dark";
+  const b=$("#themeToggle"); if(!b) return;
+  b.setAttribute("aria-pressed",String(dark));
+  b.setAttribute("aria-label",dark?"Switch to light mode":"Switch to dark mode");
+}
+$("#themeToggle")?.addEventListener("click",()=>{
+  const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
+  document.documentElement.dataset.theme=next;
+  try{localStorage.setItem("cafeflow-theme",next);}catch(e){}
+  syncThemeButton();
+  toast(next==="dark"?"Night mode — espresso dark":"Daylight mode");
+});
+syncThemeButton();
+
+const DAY_MOODS=[
+ {key:"morning",from:10,to:13,label:"Morning",caption:"Morning · first bakes",img:"/img/croissant.jpg",alt:"Croissant and coffee in morning cafe light",
+  hero:["Slow coffee,","golden light,","no rush."],lede:"Croissants out of the oven, first espresso of the day, and Fatehabad Road still waking up.",
+  title:"Morning, golden and unhurried",body:"Croissants are still warm, the espresso machine is finding its rhythm, and the window tables catch the best light in Agra.",
+  picks:["Taj Spanish Iced Latte","Butter Croissant","Cappuccino"],table:"Window two-seater",wait:"Kitchen wait · about 8 min"},
+ {key:"afternoon",from:13,to:17,label:"Afternoon",caption:"Afternoon · study light",img:"/img/study.jpg",alt:"Student studying by a cafe window in afternoon light",
+  hero:["Long afternoons,","cold coffee,","chapter four."],lede:"Plug points, patient Wi-Fi and drinks built to last through a study session or a slow lunch.",
+  title:"Afternoon, built for staying",body:"The lunch plates land, laptops open, and nobody hovers over your table. This is Brew & Bean at its most useful.",
+  picks:["Vietnamese Cold Brew","Pesto Pasta","Strawberry Matcha"],table:"Study plug-point",wait:"Kitchen wait · about 12 min"},
+ {key:"evening",from:17,to:20.5,label:"Evening",caption:"Evening · date warmth",img:"/img/friends.jpg",alt:"Friends laughing over coffee in warm evening cafe light",
+  hero:["Golden hour,","two glasses,","one dessert."],lede:"The light turns amber, the signature comes out in pairs, and the corner tables fill first.",
+  title:"Evening, warm and a little romantic",body:"Come as the sun drops over Tajganj. Order the signature for both of you and split the cheesecake — or do not.",
+  picks:["Taj Spanish Iced Latte","Strawberry Matcha","Basque Cheesecake"],table:"Corner date table",wait:"Kitchen wait · about 15 min"},
+ {key:"night",from:20.5,to:23.01,label:"Night",caption:"Night · espresso dark",img:"/img/hero-interior.jpg",alt:"Cafe interior glowing warmly at night",
+  hero:["After dark,","espresso,","low voices."],lede:"Dessert, decaf if you must, and the last slow hour before we close at eleven.",
+  title:"Night, espresso dark",body:"The room glows, the bakes case is down to the good slices, and every table sounds like a secret. Try dark mode — it suits this hour.",
+  picks:["Basque Cheesecake","Masala Chai","Dirty Matcha"],table:"Corner table, softer light",wait:"Kitchen wait · about 10 min"},
+];
+function moodForHour(h){return DAY_MOODS.find(m=>h>=m.from&&h<m.to)||(h<10?DAY_MOODS[0]:DAY_MOODS[3]);}
+function fmtHour(h){const hh=Math.floor(h),mm=h%1?30:0;const ap=hh>=12?"PM":"AM";const d=hh%12||12;return `${d}:${mm?"30":"00"} ${ap}`;}
+function setDayMood(hour,updateHero=true){
+  const m=moodForHour(hour); document.body.dataset.mood=m.key;
+  const slider=$("#daySlider"); if(slider) slider.value=hour;
+  $("#dayTime").textContent=fmtHour(hour);
+  $("#dayTitle").textContent=m.title; $("#dayBody").textContent=m.body;
+  $("#dayCaption").textContent=m.caption; $("#dayTable").textContent=m.table;
+  const img=$("#dayImg");
+  if(img && !img.src.endsWith(m.img)){img.style.opacity="0";setTimeout(()=>{img.src=m.img;img.alt=m.alt;img.onload=()=>img.style.opacity="1";setTimeout(()=>img.style.opacity="1",350);},180);}
+  $("#dayPicks").innerHTML=m.picks.map(name=>{const item=MENU.find(x=>x.item===name);
+    return `<li><span>${esc(name)}</span><b>${item?"₹"+item.price:""}</b></li>`;}).join("");
+  document.querySelectorAll("[data-day-hour]").forEach(b=>b.classList.toggle("active",moodForHour(Number(b.dataset.dayHour)).key===m.key));
+  const wait=$("#pulseWait"); if(wait) wait.textContent=m.wait+" (demo estimate)";
+  if(updateHero){
+    $("#heroTitle").innerHTML=`${esc(m.hero[0])}<br><em>${esc(m.hero[1])}</em><br>${esc(m.hero[2])}`;
+    $("#heroLede").textContent=m.lede;
+    $("#heroEyebrow").textContent=`Fatehabad Road · Tajganj, Agra · ${m.label}`;
+  }
+}
+$("#daySlider")?.addEventListener("input",e=>setDayMood(Number(e.target.value)));
+document.querySelectorAll("[data-day-hour]").forEach(b=>b.addEventListener("click",()=>setDayMood(Number(b.dataset.dayHour))));
+(function initDay(){
+  const now=new Date(); const h=now.getHours()+now.getMinutes()/60;
+  setDayMood(Math.min(23,Math.max(10,h)));
+  const open=h>=10&&h<23; const el=$("#pulseOpen");
+  if(el){el.innerHTML=`<span class="pulse-dot ${open?"":"closed"}"></span>${open?"Open now · closes 11 PM":"Closed · opens 10 AM"}`;}
+})();
+
+const RITUAL=[
+ {img:"/img/barista.jpg",caption:"01 · The beans",alt:"Barista preparing coffee at Brew and Bean"},
+ {img:"/img/iced-latte.jpg",caption:"02 · The pour",alt:"Espresso poured slow over milk and ice"},
+ {img:"/img/cappuccino.jpg",caption:"03 · First sip",alt:"Finished coffee with latte art on a wooden table"},
+];
+const ritualObserver=new IntersectionObserver(entries=>{
+  entries.forEach(e=>{if(!e.isIntersecting)return;const r=RITUAL[Number(e.target.dataset.ritual)];if(!r)return;
+    const img=$("#ritualImg"); if(img&&!img.src.endsWith(r.img)){img.style.opacity="0";setTimeout(()=>{img.src=r.img;img.alt=r.alt;img.onload=()=>img.style.opacity="1";setTimeout(()=>img.style.opacity="1",350);},160);}
+    $("#ritualCaption").textContent=r.caption;});
+},{threshold:.55});
+document.querySelectorAll(".ritual-step").forEach(el=>ritualObserver.observe(el));
+
+document.querySelectorAll(".seat-card").forEach(card=>card.addEventListener("click",()=>{
+  document.querySelectorAll(".seat-card").forEach(x=>{x.classList.toggle("selected",x===card);x.setAttribute("aria-checked",String(x===card));});
+  const seat=card.dataset.seat;
+  $("#seatPreference").value=seat;
+  $("#seatNote").innerHTML=`Seat preference: <strong>${esc(seat)}</strong> — added to your reservation below.`;
+  toast(`${seat} selected`);
+}));
