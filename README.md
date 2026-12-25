@@ -11,15 +11,21 @@ invents one).
 > WhatsApp sending is **mocked** (log rows only). There is no real client,
 > no real customers, no revenue, and no live messaging yet.
 
-## Run it (free, offline, zero dependencies)
+## Run it (Flask backend, Phase B1/B2)
 
-Requires only Python 3.10+ (standard library). No pip installs, no API keys.
+Live demo: https://cafeflow-ai.onrender.com (Render free tier; cold start
+~50s after idle, synthetic DB reseeds on restart).
 
 ```bash
 cd ~/workspace/cafeflow-ai
-python3 seed.py --force     # seed 10,000 synthetic customers (deterministic)
-python3 app.py --port 8000  # http://127.0.0.1:8000
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python seed.py --force   # seed 10,000 synthetic customers (deterministic)
+.venv/bin/python app.py --port 8000 # http://127.0.0.1:8000
+# production: gunicorn app:app --bind 0.0.0.0:$PORT
 ```
+
+Backend architecture, DB-layer decision, API map, anti-prank reservation
+defence and roadmap: see `FLASK_BACKEND.md`.
 
 Owner demo login: **owner / cafeflow-demo** (local demo only; override with
 `CAFEFLOW_OWNER_USER` / `CAFEFLOW_OWNER_PASSWORD` env vars).
@@ -27,15 +33,15 @@ Owner demo login: **owner / cafeflow-demo** (local demo only; override with
 Run tests:
 
 ```bash
-python3 -m unittest discover -s tests -v   # 22 tests
+.venv/bin/python -m unittest discover -s tests -v   # 42 tests
 ```
 
 ## Stack (chosen for reliability + zero cost)
 
 | Layer | Choice | Why |
 |---|---|---|
-| Backend | Python stdlib `http.server` | Runs anywhere, no dependencies, no paid hosting needed for demo |
-| Database | SQLite (`sqlite3` stdlib) | Real SQL, indexes, transactions; trivially migrates to Postgres |
+| Backend | Flask 3.1 + gunicorn (app factory, blueprints) | Routing/sessions/test client without framework weight; service layer (`core.py`, `orders.py`) framework-free |
+| Database | SQLite (raw `sqlite3`, WAL) | Real SQL, indexes, transactions; ORM deferred deliberately — see FLASK_BACKEND.md |
 | Frontend | Vanilla HTML/CSS/JS + Canvas | No build step; banner PNGs rendered client-side with exact text overlay |
 | "AI" parsing | Local rule-based intent/offer parser | Free and offline; designed to swap in an LLM API later behind the same interface |
 
@@ -49,6 +55,24 @@ python3 -m unittest discover -s tests -v   # 22 tests
 - Coupon redemption with expiry, per-customer limit and private-offer eligibility checks
 - FAQ chat widget (rule-based answers: menu, timings, location, reservations,
   offers; human-handoff message)
+
+**QR order engine (APIs built, B2; ordering/kitchen pages next)**
+- 12 floor-plan tables with secret QR tokens, table sessions, customer
+  recognition by phone (Mehmaan Memory seed: returning flag, usual item)
+- Order placement: server-computed totals in paise, GST, owner-coupon
+  validation, idempotency keys, mock online payment (auto-accept) vs
+  cash-at-counter (staff accept), waiting-time estimate range
+- Kitchen queue + state machine (placed→accepted→preparing→ready→served→
+  closed, invalid transitions rejected), counter cash marking, owner
+  orders summary. Real Razorpay + QR/kitchen frontend not built yet.
+
+**Anti-prank reservations**
+- One active reservation per phone per day; free tier up to 6 guests
+  (larger/flagged/peak = refundable token deposit, HTTP 402)
+- 10-minute hold-and-confirm with phone code (demo: mock WhatsApp log),
+  expired holds release capacity; free bookings capped at 80% of a slot
+  (walk-in buffer); rate limits, honeypot, no-show reputation flag,
+  owner suspicious-source view + one-tap cancel-all
 
 **Owner dashboard**
 - Metrics: reservations today/upcoming, average rating, repeat vs new,
@@ -73,14 +97,15 @@ python3 -m unittest discover -s tests -v   # 22 tests
 ## Architecture
 
 ```
-static/ (index.html, styles.css, app.js)  --fetch JSON-->  app.py (HTTP layer)
+static/ (index.html, styles.css, app.js)  --fetch JSON-->  cafeflow/ (Flask factory
+                                                              + blueprints)
                                                               |
-                                                           core.py (business logic,
-                                                           prompt parser, coupon rules)
+                                              core.py + orders.py (service layer,
+                                              coupon rules, order engine)
                                                               |
                                                         SQLite (data/cafeflow.db)
 seed.py -- deterministic synthetic data (random seed 42) --> SQLite
-tests/test_cafeflow.py -- 22 unit tests over core logic
+tests/ -- 42 tests (22 core unit + 20 Flask API/order/anti-prank)
 ```
 
 Key design decisions:
@@ -102,8 +127,9 @@ Key design decisions:
 - The "AI" is a local rule-based parser, not an LLM; it handles the documented
   intents, not arbitrary questions.
 - Banner background is a single demo asset, not per-prompt image generation.
-- Single demo owner login, in-memory sessions; not production auth.
-- No POS/billing integration, payments, or multi-cafe tenancy yet.
+- Single demo owner login (signed-cookie session); staff roles not built yet.
+- No POS/billing integration or multi-cafe tenancy yet; payments are mock
+  (online_mock/cash), QR ordering + kitchen frontend pages not built yet.
 
 ## Production roadmap
 
@@ -132,8 +158,9 @@ Key design decisions:
 > Implemented a prompt-to-banner offer generator: parses discount/category/
 > duration from an owner prompt and renders downloadable 16:9 and square
 > banners with exact text/coupon overlay; published offers auto-expire.
-> 22 automated tests cover reservation conflicts, coupon rules, redemption
-> eligibility, segmentation and prompt queries.
+> 42 automated tests cover reservation conflicts, coupon rules, redemption
+> eligibility, segmentation, prompt queries, order totals/GST, idempotency,
+> kitchen state machine and anti-prank reservation limits.
 
 Do **not** claim: a real cafe client, real customers, live WhatsApp campaigns,
 revenue, or ad results — none of that has happened yet.

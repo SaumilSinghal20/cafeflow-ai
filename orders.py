@@ -1,0 +1,599 @@
+"""CafeFlow AI order engine (QR ordering backend, Phase B2).
+
+Same style as core.py: service functions taking a DB connection, raising
+typed errors, no Flask/HTTP knowledge. Money is integer paise everywhere.
+Payments are mocked (online_mock / cash_counter) — no real gateway yet.
+Coupon codes remain owner-created only: this module validates codes the
+owner already published, it never invents one.
+"""
+import math
+import secrets
+from datetime import date, datetime
+
+import core
+
+GST_RATE_DEFAULT = 0.05          # restaurant GST; configurable via env in Flask layer
+PARALLEL_STATIONS = 2            # kitchen orders cooked in parallel (wait engine)
+ORDER_TRANSITIONS = {
+    "accept":    ("placed", "accepted"),
+    "preparing": ("accepted", "preparing"),
+    "ready":     ("preparing", "ready"),
+    "served":    ("ready", "served"),
+    "close":     ("served", "closed"),
+    "cancel":    ("placed", "cancelled"),
+}
+
+# 12 tables matching the website floor plan: label, zone, seats
+TABLES = [
+    ("W1", "window", 2), ("W2", "window", 2), ("W3", "window", 2),
+    ("C1", "plant corner", 4), ("C2", "lamp corner", 2),
+    ("S1", "study counter", 1), ("S2", "study counter", 1), ("S3", "study counter", 1),
+    ("G1", "group table", 6),
+    ("B1", "bar", 2), ("B2", "bar", 2), ("B3", "bar", 2),
+]
+
+# Base prep minutes per menu item (kitchen-tunable later from actuals).
+PREP_MINUTES = {
+    "Taj Spanish Iced Latte": 5, "Vietnamese Cold Brew": 4, "Basque Cheesecake": 3,
+    "Cappuccino": 4, "Cafe Latte": 4, "Hot Spanish Latte": 4, "Masala Chai": 5,
+    "Iced Brown Sugar Latte": 5, "Strawberry Matcha": 5, "Dirty Matcha": 6,
+    "Cold Brew Tonic": 4, "Butter Croissant": 3, "Tiramisu": 3,
+    "Brownie with Ice Cream": 6, "Avocado Toast": 8, "Grilled Sandwich": 8,
+    "Pesto Pasta": 15, "Alfredo Pasta": 15,
+}
+
+ORDER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS menu_items (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    category TEXT NOT NULL,
+    description TEXT,
+    price_paise INTEGER NOT NULL,
+    veg INTEGER NOT NULL DEFAULT 1,
+    tag TEXT DEFAULT '',
+    img TEXT,
+    prep_time_min INTEGER NOT NULL DEFAULT 5,
+    available INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS cafe_tables (
+    id INTEGER PRIMARY KEY,
+    label TEXT NOT NULL UNIQUE,
+    zone TEXT NOT NULL,
+    seats INTEGER NOT NULL,
+    qr_token TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE TABLE IF NOT EXISTS table_sessions (
+    id INTEGER PRIMARY KEY,
+    table_id INTEGER NOT NULL REFERENCES cafe_tables(id),
+    customer_id INTEGER NOT NULL REFERENCES customers(id),
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    consent_marketing INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open',
+    opened_at TEXT NOT NULL,
+    closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES table_sessions(id),
+    customer_id INTEGER NOT NULL REFERENCES customers(id),
+    table_id INTEGER NOT NULL REFERENCES cafe_tables(id),
+    status TEXT NOT NULL DEFAULT 'placed',
+    payment_status TEXT NOT NULL DEFAULT 'pending',
+    payment_method TEXT NOT NULL,
+    subtotal_paise INTEGER NOT NULL,
+    discount_paise INTEGER NOT NULL DEFAULT 0,
+    gst_paise INTEGER NOT NULL DEFAULT 0,
+    total_paise INTEGER NOT NULL,
+    coupon_code TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    estimated_minutes INTEGER,
+    placed_at TEXT NOT NULL,
+    accepted_at TEXT, preparing_at TEXT, ready_at TEXT, served_at TEXT,
+    closed_at TEXT, cancelled_at TEXT
+);
+CREATE TABLE IF NOT EXISTS order_items (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    menu_item_id INTEGER NOT NULL REFERENCES menu_items(id),
+    name_snapshot TEXT NOT NULL,
+    price_paise_snapshot INTEGER NOT NULL,
+    qty INTEGER NOT NULL,
+    notes TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY,
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    method TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    gateway_txn_id TEXT,
+    marked_by TEXT,
+    created_at TEXT NOT NULL,
+    paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, placed_at);
+CREATE INDEX IF NOT EXISTS idx_orders_session ON orders(session_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_table ON table_sessions(table_id, status);
+"""
+
+
+class OrderError(ValueError):
+    """Validation/business error -> HTTP 400."""
+
+
+class OrderConflictError(OrderError):
+    """State conflict (invalid transition, unpaid close) -> HTTP 409."""
+
+
+class OrderNotFoundError(OrderError):
+    """-> HTTP 404."""
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def ensure_order_schema(conn):
+    """Create order tables + seed menu/tables if missing. Idempotent;
+    safe to run on every app startup (Render free tier reseeds anyway)."""
+    conn.executescript(ORDER_SCHEMA)
+    for m in core.MENU:
+        conn.execute(
+            """INSERT OR IGNORE INTO menu_items
+               (name, category, description, price_paise, veg, tag, img, prep_time_min)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (m["item"], m["category"], m["desc"], int(m["price"]) * 100,
+             1 if m["veg"] else 0, m.get("tag", ""), m.get("img"),
+             PREP_MINUTES.get(m["item"], 5)),
+        )
+    for label, zone, seats in TABLES:
+        # Random per-table QR token; owner reads it via /api/owner/tables to
+        # print QR codes. Rotates when the demo DB reseeds (documented).
+        conn.execute(
+            "INSERT OR IGNORE INTO cafe_tables (label, zone, seats, qr_token) "
+            "VALUES (?, ?, ?, ?)",
+            (label, zone, seats, secrets.token_urlsafe(18)),
+        )
+    conn.commit()
+
+
+# --------------------------------------------------------------------- menu
+def order_menu(conn):
+    rows = conn.execute(
+        "SELECT * FROM menu_items WHERE available = 1 ORDER BY category, id"
+    ).fetchall()
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["price_rupees"] = d["price_paise"] / 100
+        d["veg"] = bool(d["veg"])
+        d["available"] = bool(d["available"])
+        items.append(d)
+    return {"items": items, "gst_rate": GST_RATE_DEFAULT,
+            "note": "Prices exclude GST; GST added at checkout."}
+
+
+def list_tables(conn, include_tokens=False):
+    rows = conn.execute("SELECT * FROM cafe_tables ORDER BY label").fetchall()
+    out = []
+    for r in rows:
+        d = {"label": r["label"], "zone": r["zone"], "seats": r["seats"],
+             "status": r["status"]}
+        if include_tokens:
+            d["qr_token"] = r["qr_token"]
+            d["qr_path"] = f"/order?table={r['label']}&token={r['qr_token']}"
+        out.append(d)
+    return out
+
+
+# ------------------------------------------------------------------ session
+def open_session(conn, table_label, token, name, phone, consent=False):
+    """QR scan entry point. Validates the table token (fake-order guard),
+    upserts the customer by phone (Mehmaan Memory seed) and opens/reuses a
+    table session."""
+    name = (name or "").strip()
+    phone = (phone or "").strip()
+    if not name or not phone:
+        raise OrderError("Name and phone are required.")
+    if len(phone) < 10 or not phone.replace("+", "").replace(" ", "").isdigit():
+        raise OrderError("Enter a valid phone number.")
+    table = conn.execute(
+        "SELECT * FROM cafe_tables WHERE label = ? AND status = 'active'",
+        ((table_label or "").strip().upper(),),
+    ).fetchone()
+    if not table or not token or not secrets.compare_digest(token, table["qr_token"]):
+        raise OrderError("Invalid table QR code. Please scan the code on your table.")
+
+    existing_customer = conn.execute(
+        "SELECT * FROM customers WHERE phone = ?", (phone,)).fetchone()
+    customer_id = core.upsert_customer(conn, name, phone)
+    customer = conn.execute(
+        "SELECT * FROM customers WHERE id = ?", (customer_id,)).fetchone()
+
+    # Reuse an open session for the same table+phone (page refresh / rescan).
+    session = conn.execute(
+        """SELECT * FROM table_sessions
+           WHERE table_id = ? AND phone = ? AND status = 'open'
+           ORDER BY id DESC LIMIT 1""",
+        (table["id"], phone),
+    ).fetchone()
+    if not session:
+        cur = conn.execute(
+            """INSERT INTO table_sessions
+               (table_id, customer_id, name, phone, consent_marketing, opened_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (table["id"], customer_id, name, phone, 1 if consent else 0, _now()),
+        )
+        conn.commit()
+        session = conn.execute(
+            "SELECT * FROM table_sessions WHERE id = ?", (cur.lastrowid,)).fetchone()
+    if consent:
+        conn.execute("UPDATE customers SET consent_marketing = 1 WHERE id = ?",
+                     (customer_id,))
+        conn.commit()
+
+    usual = conn.execute(
+        """SELECT oi.name_snapshot AS item, COUNT(*) AS n
+           FROM order_items oi JOIN orders o ON o.id = oi.order_id
+           WHERE o.customer_id = ? AND o.status IN ('served','closed')
+           GROUP BY oi.name_snapshot ORDER BY n DESC LIMIT 1""",
+        (customer_id,),
+    ).fetchone()
+    returning = bool(existing_customer and (customer["visit_count"] or 0) > 0)
+    return {
+        "session_id": session["id"],
+        "table_label": table["label"],
+        "zone": table["zone"],
+        "customer": {
+            "id": customer_id, "name": customer["name"], "phone": phone,
+            "returning": returning,
+            "visit_count": customer["visit_count"],
+            "last_visit": customer["last_visit"],
+            "usual_item": usual["item"] if usual else None,
+        },
+        "welcome": (f"Welcome back, {customer['name'].split()[0]}!" if returning
+                    else f"Welcome to Brew & Bean, {name.split()[0]}!"),
+    }
+
+
+# ------------------------------------------------------------------- coupon
+def _eligible_subtotal(offer_category, line_items):
+    """Discount applies only to items matching the offer category.
+    line_items: list of (menu_row, qty). Returns eligible subtotal paise."""
+    cat = (offer_category or "everything").lower()
+    total = 0
+    for item, qty in line_items:
+        name, category = item["name"].lower(), item["category"].lower()
+        if cat in ("everything", "entire menu", "all items"):
+            eligible = True
+        elif "coffee" in cat:
+            eligible = category in ("coffee", "cold & matcha") or (
+                category == "signature" and "cheesecake" not in name)
+        elif "pasta" in cat:
+            eligible = "pasta" in name
+        elif "dessert" in cat:
+            eligible = category == "bakes & desserts" or "cheesecake" in name
+        elif "breakfast" in cat:
+            eligible = name in ("butter croissant", "avocado toast",
+                                "grilled sandwich", "masala chai", "cappuccino")
+        else:
+            eligible = cat in category or cat in name
+        if eligible:
+            total += item["price_paise"] * qty
+    return total
+
+
+def _validate_coupon(conn, coupon_code, phone, customer_id):
+    """Same rules as core.redeem_coupon (live, audience eligibility,
+    per-customer limit) but returns the offer without recording yet —
+    redemption is recorded inside the order transaction."""
+    code = (coupon_code or "").strip().upper()
+    offer = conn.execute(
+        "SELECT * FROM offers WHERE coupon_code = ?", (code,)).fetchone()
+    if not offer:
+        raise OrderError("Invalid coupon code.")
+    status = core.offer_status(offer)
+    if status != "live":
+        raise OrderError(f"This coupon is not active (status: {status}).")
+    if offer["audience"] == "inactive":
+        eligible = conn.execute(
+            """SELECT 1 FROM campaign_recipients cr
+               JOIN campaigns c ON c.id = cr.campaign_id
+               WHERE c.offer_id = ? AND cr.customer_id = ?""",
+            (offer["id"], customer_id),
+        ).fetchone() is not None
+        if not eligible:
+            raise OrderError(
+                "This is a private offer and this phone number is not on the eligible list.")
+    used = conn.execute(
+        "SELECT COUNT(*) AS n FROM redemptions WHERE offer_id = ? AND phone = ?",
+        (offer["id"], phone),
+    ).fetchone()["n"]
+    if used >= offer["per_customer_limit"]:
+        raise OrderError("This coupon has already been redeemed by this customer.")
+    return offer
+
+
+# -------------------------------------------------------------- wait engine
+def estimate_wait_minutes(conn, own_longest_prep, exclude_order_id=None):
+    """waiting = ceil(queue_load / parallel_stations) + own longest prep.
+    queue_load = sum of longest-prep across accepted/preparing orders."""
+    rows = conn.execute(
+        """SELECT o.id, MAX(mi.prep_time_min) AS longest
+           FROM orders o
+           JOIN order_items oi ON oi.order_id = o.id
+           JOIN menu_items mi ON mi.id = oi.menu_item_id
+           WHERE o.status IN ('accepted','preparing')
+           GROUP BY o.id"""
+    ).fetchall()
+    queue_load = sum(r["longest"] or 0 for r in rows if r["id"] != exclude_order_id)
+    return math.ceil(queue_load / PARALLEL_STATIONS) + int(own_longest_prep)
+
+
+def _wait_range(estimate):
+    return {"estimated_minutes": estimate,
+            "wait_range_minutes": [max(2, estimate - 3), estimate + 3]}
+
+
+# ------------------------------------------------------------------- orders
+def _order_dict(conn, order_row):
+    items = conn.execute(
+        """SELECT menu_item_id, name_snapshot AS name, price_paise_snapshot AS price_paise,
+                  qty, notes FROM order_items WHERE order_id = ? ORDER BY id""",
+        (order_row["id"],),
+    ).fetchall()
+    table = conn.execute("SELECT label FROM cafe_tables WHERE id = ?",
+                         (order_row["table_id"],)).fetchone()
+    d = dict(order_row)
+    d["table_label"] = table["label"] if table else None
+    d["items"] = [dict(i) for i in items]
+    d["total_rupees"] = d["total_paise"] / 100
+    return d
+
+
+def place_order(conn, session_id, items, payment_method, idempotency_key,
+                coupon_code=None, gst_rate=GST_RATE_DEFAULT):
+    """Place a QR order in one transaction. Server computes all money.
+    online_mock: auto-paid -> accepted (kitchen queue).
+    cash_counter: payment pending -> placed (staff accept fires kitchen)."""
+    if not idempotency_key or len(str(idempotency_key)) < 8:
+        raise OrderError("idempotency_key is required (UUID per checkout attempt).")
+    existing = conn.execute(
+        "SELECT * FROM orders WHERE idempotency_key = ?", (idempotency_key,)
+    ).fetchone()
+    if existing:
+        d = _order_dict(conn, existing)
+        d["idempotent_replay"] = True
+        return d, False
+
+    if payment_method not in ("online_mock", "cash_counter"):
+        raise OrderError("payment_method must be 'online_mock' or 'cash_counter'.")
+    session = conn.execute(
+        "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
+        (session_id,),
+    ).fetchone()
+    if not session:
+        raise OrderError("Session not found or closed. Please scan the table QR again.")
+    if not items or not isinstance(items, list):
+        raise OrderError("Add at least one item.")
+
+    line_items = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            raise OrderError("Each item must be an object with menu_item_id and qty.")
+        qty = entry.get("qty", 1)
+        if not isinstance(qty, int) or qty < 1 or qty > 20:
+            raise OrderError("Quantity must be between 1 and 20.")
+        item = conn.execute(
+            "SELECT * FROM menu_items WHERE id = ?", (entry.get("menu_item_id"),)
+        ).fetchone()
+        if not item:
+            raise OrderError(f"Menu item {entry.get('menu_item_id')} not found.")
+        if not item["available"]:
+            raise OrderError(f"{item['name']} is sold out right now.")
+        line_items.append((item, qty, str(entry.get("notes") or "")[:200]))
+
+    subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
+    discount, offer = 0, None
+    if coupon_code:
+        offer = _validate_coupon(conn, coupon_code, session["phone"],
+                                 session["customer_id"])
+        eligible = _eligible_subtotal(offer["category"],
+                                      [(i, q) for i, q, _ in line_items])
+        if eligible <= 0:
+            raise OrderError(
+                f"Coupon {offer['coupon_code']} does not apply to these items.")
+        discount = round(eligible * offer["discount_percent"] / 100)
+    taxable = subtotal - discount
+    gst = round(taxable * gst_rate)
+    total = taxable + gst
+    own_longest = max(i["prep_time_min"] for i, _, _ in line_items)
+    estimate = estimate_wait_minutes(conn, own_longest)
+
+    paid = payment_method == "online_mock"
+    status = "accepted" if paid else "placed"
+    now = _now()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        # Re-check idempotency inside the write transaction (double-tap race).
+        existing = conn.execute(
+            "SELECT * FROM orders WHERE idempotency_key = ?", (idempotency_key,)
+        ).fetchone()
+        if existing:
+            conn.rollback()
+            d = _order_dict(conn, existing)
+            d["idempotent_replay"] = True
+            return d, False
+        cur = conn.execute(
+            """INSERT INTO orders
+               (session_id, customer_id, table_id, status, payment_status,
+                payment_method, subtotal_paise, discount_paise, gst_paise,
+                total_paise, coupon_code, idempotency_key, estimated_minutes,
+                placed_at, accepted_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (session["id"], session["customer_id"], session["table_id"], status,
+             "paid" if paid else "pending", payment_method, subtotal, discount,
+             gst, total, offer["coupon_code"] if offer else None,
+             idempotency_key, estimate, now, now if paid else None),
+        )
+        order_id = cur.lastrowid
+        for item, qty, notes in line_items:
+            conn.execute(
+                """INSERT INTO order_items
+                   (order_id, menu_item_id, name_snapshot, price_paise_snapshot, qty, notes)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (order_id, item["id"], item["name"], item["price_paise"], qty, notes),
+            )
+        conn.execute(
+            """INSERT INTO payments
+               (order_id, method, amount_paise, status, gateway_txn_id, created_at, paid_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (order_id, payment_method, total, "paid" if paid else "pending",
+             f"mock_{secrets.token_hex(8)}" if paid else None, now, now if paid else None),
+        )
+        if offer:
+            conn.execute(
+                "INSERT INTO redemptions (offer_id, customer_id, phone, redeemed_at) "
+                "VALUES (?, ?, ?, ?)",
+                (offer["id"], session["customer_id"], session["phone"], now),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    d = _order_dict(conn, order)
+    d.update(_wait_range(estimate))
+    d["message"] = ("Payment successful (mock). Your order is with the kitchen."
+                    if paid else
+                    "Order placed. Please pay at the counter; staff will confirm shortly.")
+    return d, True
+
+
+def order_status(conn, order_id, session_id):
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order or str(order["session_id"]) != str(session_id):
+        raise OrderNotFoundError("Order not found for this session.")
+    d = _order_dict(conn, order)
+    if order["status"] in ("placed", "accepted", "preparing"):
+        longest = conn.execute(
+            """SELECT MAX(mi.prep_time_min) AS m FROM order_items oi
+               JOIN menu_items mi ON mi.id = oi.menu_item_id WHERE oi.order_id = ?""",
+            (order_id,),
+        ).fetchone()["m"] or 5
+        estimate = estimate_wait_minutes(conn, longest, exclude_order_id=order_id)
+        d.update(_wait_range(estimate))
+    else:
+        d["estimated_minutes"] = 0
+        d["wait_range_minutes"] = [0, 0]
+    return d
+
+
+# ------------------------------------------------------------------ kitchen
+def kitchen_queue(conn):
+    rows = conn.execute(
+        """SELECT * FROM orders
+           WHERE status IN ('placed','accepted','preparing','ready')
+           ORDER BY placed_at ASC, id ASC"""
+    ).fetchall()
+    out = []
+    for r in rows:
+        d = _order_dict(conn, r)
+        d["payment_badge"] = "PAID" if r["payment_status"] == "paid" else "CASH PENDING"
+        d["needs_accept"] = r["status"] == "placed"
+        out.append(d)
+    return {"orders": out, "count": len(out)}
+
+
+def transition_order(conn, order_id, action):
+    if action not in ORDER_TRANSITIONS:
+        raise OrderError(f"Unknown action '{action}'.")
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order:
+        raise OrderNotFoundError("Order not found.")
+    expected_from, to = ORDER_TRANSITIONS[action]
+    if order["status"] != expected_from:
+        raise OrderConflictError(
+            f"Cannot {action} an order that is '{order['status']}' "
+            f"(must be '{expected_from}').")
+    if action == "close" and order["payment_status"] != "paid":
+        raise OrderConflictError(
+            "Cannot close: payment is still pending. Mark cash received first.")
+    now = _now()
+    conn.execute(
+        f"UPDATE orders SET status = ?, {to}_at = ? WHERE id = ?"
+        if to in ("accepted", "preparing", "ready", "served", "closed", "cancelled")
+        else "UPDATE orders SET status = ? WHERE id = ?",
+        (to, now, order_id) if to in
+        ("accepted", "preparing", "ready", "served", "closed", "cancelled")
+        else (to, order_id),
+    )
+    if action == "served":
+        # Mehmaan Memory update: visit + spend land on the customer record.
+        conn.execute(
+            """UPDATE customers
+               SET last_visit = ?, visit_count = visit_count + 1,
+                   total_spend = total_spend + ?
+               WHERE id = ?""",
+            (date.today().isoformat(), round(order["total_paise"] / 100),
+             order["customer_id"]),
+        )
+    conn.commit()
+    return _order_dict(conn, conn.execute(
+        "SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone())
+
+
+def mark_cash_paid(conn, order_id, marked_by="counter"):
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if not order:
+        raise OrderNotFoundError("Order not found.")
+    if order["payment_status"] == "paid":
+        raise OrderConflictError("This order is already paid.")
+    now = _now()
+    conn.execute(
+        """UPDATE payments SET status = 'paid', method = 'cash', marked_by = ?,
+           paid_at = ? WHERE order_id = ? AND status = 'pending'""",
+        (marked_by, now, order_id),
+    )
+    conn.execute(
+        "UPDATE orders SET payment_status = 'paid', payment_method = 'cash_counter' "
+        "WHERE id = ?", (order_id,),
+    )
+    conn.commit()
+    return _order_dict(conn, conn.execute(
+        "SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone())
+
+
+# -------------------------------------------------------------------- owner
+def owner_orders_summary(conn):
+    today = date.today().isoformat()
+    rows = conn.execute(
+        "SELECT status, COUNT(*) AS n FROM orders WHERE date(placed_at) = ? "
+        "GROUP BY status", (today,),
+    ).fetchall()
+    paid = conn.execute(
+        """SELECT COALESCE(SUM(total_paise),0) AS s FROM orders
+           WHERE date(placed_at) = ? AND payment_status = 'paid'
+             AND status != 'cancelled'""", (today,),
+    ).fetchone()["s"]
+    pending = conn.execute(
+        """SELECT COALESCE(SUM(total_paise),0) AS s FROM orders
+           WHERE date(placed_at) = ? AND payment_status = 'pending'
+             AND status != 'cancelled'""", (today,),
+    ).fetchone()["s"]
+    recent = conn.execute(
+        "SELECT * FROM orders ORDER BY id DESC LIMIT 20").fetchall()
+    return {
+        "date": today,
+        "orders_today": sum(r["n"] for r in rows),
+        "by_status": {r["status"]: r["n"] for r in rows},
+        "paid_revenue_paise": paid,
+        "paid_revenue_rupees": paid / 100,
+        "pending_cash_paise": pending,
+        "pending_cash_rupees": pending / 100,
+        "recent_orders": [_order_dict(conn, r) for r in recent],
+        "note": "Mock payments only — no real money moved.",
+    }

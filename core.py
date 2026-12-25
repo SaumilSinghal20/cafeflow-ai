@@ -29,6 +29,18 @@ class RedemptionError(ValueError):
     pass
 
 
+class ReservationLimitError(ValueError):
+    """Per-phone active-reservation limit hit (anti-prank) -> HTTP 409."""
+
+
+class DepositRequiredError(ValueError):
+    """Free tier not allowed: large party / flagged customer / peak rule.
+    Carries deposit_amount_paise for the API layer -> HTTP 402."""
+    def __init__(self, message, deposit_amount_paise=30000):
+        super().__init__(message)
+        self.deposit_amount_paise = deposit_amount_paise
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS customers (
     id INTEGER PRIMARY KEY,
@@ -39,7 +51,9 @@ CREATE TABLE IF NOT EXISTS customers (
     last_visit TEXT,
     visit_count INTEGER NOT NULL DEFAULT 0,
     total_spend INTEGER NOT NULL DEFAULT 0,
-    consent_marketing INTEGER NOT NULL DEFAULT 1
+    consent_marketing INTEGER NOT NULL DEFAULT 1,
+    no_show_count INTEGER NOT NULL DEFAULT 0,
+    prank_flag INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS reservations (
     id INTEGER PRIMARY KEY,
@@ -51,7 +65,10 @@ CREATE TABLE IF NOT EXISTS reservations (
     party_size INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'confirmed',
     confirmation_code TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    hold_expires_at TEXT,
+    confirm_code TEXT,
+    source_ip TEXT
 );
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY,
@@ -121,6 +138,17 @@ def connect(db_path):
 
 def init_db(conn):
     conn.executescript(SCHEMA)
+    # Additive migrations for DBs created before these columns existed.
+    for table, col, ddl in [
+        ("customers", "no_show_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("customers", "prank_flag", "INTEGER NOT NULL DEFAULT 0"),
+        ("reservations", "hold_expires_at", "TEXT"),
+        ("reservations", "confirm_code", "TEXT"),
+        ("reservations", "source_ip", "TEXT"),
+    ]:
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+        if col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
     conn.commit()
 
 
@@ -159,7 +187,53 @@ def upsert_customer(conn, name, phone, email=None):
 
 
 # ---------------------------------------------------------------- reservations
-def create_reservation(conn, name, phone, res_date, res_time, party_size):
+# Anti-prank defence in depth (see FLASK_BACKEND.md):
+#  - per-phone: max 1 active reservation per phone per day
+#  - free-tier party cap + large-party cap per slot (deposit escalation)
+#  - hold-and-confirm: free booking starts as a 10-min HOLD, confirmed with a
+#    code sent to the phone (demo: mock log; production: WhatsApp/SMS OTP);
+#    unconfirmed holds expire and release capacity
+#  - walk-in buffer: free bookings cannot take the last slice of a slot
+#  - reputation: no-show/prank flag -> deposit required for future bookings
+FREE_PARTY_CAP = 6               # >6 guests: token deposit / owner approval
+WALKIN_BUFFER_FRACTION = 0.20    # last 20% of slot kept for walk-ins/token
+HOLD_MINUTES = 10
+LARGE_PARTY = 5                  # party >= 5 counts as large
+LARGE_PARTY_CAP_PER_SLOT = 2
+
+
+def expire_stale_holds(conn):
+    """Release capacity: holds past expiry become 'expired'. Lazy (on read/
+    write paths) so no background job is needed at demo scale."""
+    cur = conn.execute(
+        """UPDATE reservations SET status = 'expired'
+           WHERE status = 'hold' AND hold_expires_at IS NOT NULL
+             AND hold_expires_at < ?""",
+        (_now(),),
+    )
+    if cur.rowcount:
+        conn.commit()
+    return cur.rowcount
+
+
+def _active_slot_usage(conn, res_date, res_time):
+    return conn.execute(
+        """SELECT COUNT(*) AS tables, COALESCE(SUM(party_size),0) AS covers,
+                  COALESCE(SUM(CASE WHEN party_size >= ? THEN 1 ELSE 0 END),0)
+                      AS large_parties
+           FROM reservations
+           WHERE date = ? AND time = ? AND status IN ('confirmed','hold')""",
+        (LARGE_PARTY, res_date, res_time),
+    ).fetchone()
+
+
+def create_reservation(conn, name, phone, res_date, res_time, party_size,
+                       source_ip=None, hold_minutes=0, free_party_cap=None,
+                       walkin_buffer_fraction=0.0, deposit_paid=False):
+    """Create a reservation. Defaults preserve the original demo behaviour
+    (instant confirm, full capacity); the Flask API passes the anti-prank
+    policy (hold_minutes=10, free_party_cap=6, walkin_buffer_fraction=0.20).
+    """
     name = (name or "").strip()
     phone = (phone or "").strip()
     if not name or not phone:
@@ -176,36 +250,124 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size):
     if party_size < 1 or party_size > 20:
         raise ValueError("Party size must be between 1 and 20.")
 
-    agg = conn.execute(
-        """SELECT COUNT(*) AS tables, COALESCE(SUM(party_size),0) AS covers
-           FROM reservations
-           WHERE date = ? AND time = ? AND status = 'confirmed'""",
-        (res_date, res_time),
+    expire_stale_holds(conn)
+
+    # Per-phone limit: one active reservation per phone per day, any slot.
+    clash = conn.execute(
+        """SELECT id, time FROM reservations
+           WHERE phone = ? AND date = ? AND status IN ('confirmed','hold')""",
+        (phone, res_date),
     ).fetchone()
-    if agg["tables"] >= SLOT_CAPACITY_TABLES or agg["covers"] + party_size > SLOT_CAPACITY_COVERS:
+    if clash:
+        raise ReservationLimitError(
+            f"This phone number already has a reservation on {res_date} "
+            f"at {clash['time']}. One active reservation per phone per day; "
+            f"call the cafe to change it.")
+
+    # Reputation + party-size deposit escalation (free tier guardrails).
+    customer_row = conn.execute(
+        "SELECT * FROM customers WHERE phone = ?", (phone,)).fetchone()
+    flagged = bool(customer_row and (customer_row["prank_flag"]
+                                     or (customer_row["no_show_count"] or 0) >= 2))
+    if flagged and not deposit_paid:
+        raise DepositRequiredError(
+            "A refundable token deposit is required for this phone number "
+            "due to previous no-shows. It is adjusted in your final bill.")
+    if free_party_cap and party_size > free_party_cap and not deposit_paid:
+        raise DepositRequiredError(
+            f"Parties above {free_party_cap} guests need a refundable token "
+            f"deposit (adjusted in your bill) or owner approval. "
+            f"Please call the cafe or pay the token to confirm.",
+            deposit_amount_paise=50000)
+
+    agg = _active_slot_usage(conn, res_date, res_time)
+    # Walk-in buffer: free bookings may use at most (1-buffer) of the slot;
+    # the rest stays for walk-ins / deposit-paid / owner-entered bookings.
+    cover_cap = SLOT_CAPACITY_COVERS
+    table_cap = SLOT_CAPACITY_TABLES
+    if walkin_buffer_fraction and not deposit_paid:
+        cover_cap = int(SLOT_CAPACITY_COVERS * (1 - walkin_buffer_fraction))
+        table_cap = int(SLOT_CAPACITY_TABLES * (1 - walkin_buffer_fraction))
+    if agg["tables"] >= table_cap or agg["covers"] + party_size > cover_cap:
         raise SlotFullError(
             f"Sorry, the {res_time} slot on {res_date} is fully booked "
-            f"({agg['covers']}/{SLOT_CAPACITY_COVERS} covers). Please pick another time."
-        )
+            f"({agg['covers']}/{SLOT_CAPACITY_COVERS} covers). Please pick another time.")
+    if party_size >= LARGE_PARTY and agg["large_parties"] >= LARGE_PARTY_CAP_PER_SLOT:
+        raise SlotFullError(
+            f"Large-party tables for {res_time} on {res_date} are taken. "
+            f"Please pick another time or call the cafe.")
 
     customer_id = upsert_customer(conn, name, phone)
-    seed = f"{phone}|{res_date}|{res_time}|{_now()}"
+    seed = f"{phone}|{res_date}|{res_time}|{_now()}|{__import__('secrets').token_hex(6)}"
     code = "BB-" + hashlib.sha256(seed.encode()).hexdigest()[:6].upper()
+    status = "hold" if hold_minutes else "confirmed"
+    hold_expires = None
+    confirm_code = None
+    if hold_minutes:
+        hold_expires = (datetime.now() + timedelta(minutes=hold_minutes)) \
+            .isoformat(timespec="seconds")
+        confirm_code = str(int(hashlib.sha256((seed + "confirm").encode())
+                               .hexdigest()[:8], 16) % 900000 + 100000)
     cur = conn.execute(
         """INSERT INTO reservations
-           (customer_id, name, phone, date, time, party_size, confirmation_code, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (customer_id, name, phone, res_date, res_time, party_size, code, _now()),
+           (customer_id, name, phone, date, time, party_size, status,
+            confirmation_code, created_at, hold_expires_at, confirm_code, source_ip)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (customer_id, name, phone, res_date, res_time, party_size, status,
+         code, _now(), hold_expires, confirm_code, source_ip),
     )
+    if hold_minutes:
+        # Demo: mock WhatsApp log (production: real WhatsApp/SMS OTP, and the
+        # code is NOT returned in the API response there).
+        conn.execute(
+            """INSERT INTO message_log
+               (campaign_id, customer_id, channel, body, status, created_at)
+               VALUES (NULL, ?, 'whatsapp_mock', ?, 'mock_sent', ?)""",
+            (customer_id,
+             f"[MOCK WhatsApp] Brew & Bean: your table hold code is {confirm_code}. "
+             f"Confirm within {hold_minutes} minutes or the hold expires.",
+             _now()),
+        )
     conn.commit()
-    return {"id": cur.lastrowid, "confirmation_code": code, "date": res_date,
-            "time": res_time, "party_size": party_size, "status": "confirmed"}
+    result = {"id": cur.lastrowid, "confirmation_code": code, "date": res_date,
+              "time": res_time, "party_size": party_size, "status": status}
+    if hold_minutes:
+        result["hold_expires_at"] = hold_expires
+        result["demo_confirm_code"] = confirm_code  # DEMO ONLY, see above
+        result["confirm_within_minutes"] = hold_minutes
+    return result
+
+
+def confirm_reservation(conn, reservation_id, confirm_code):
+    """Hold -> confirmed with the code sent to the customer's phone."""
+    expire_stale_holds(conn)
+    row = conn.execute("SELECT * FROM reservations WHERE id = ?",
+                       (reservation_id,)).fetchone()
+    if not row:
+        raise ValueError("Reservation not found.")
+    if row["status"] == "confirmed":
+        return {"id": row["id"], "confirmation_code": row["confirmation_code"],
+                "status": "confirmed", "date": row["date"], "time": row["time"],
+                "party_size": row["party_size"]}
+    if row["status"] != "hold":
+        raise ValueError(
+            f"This hold has {row['status']}. Please book again.")
+    if not confirm_code or str(confirm_code).strip() != (row["confirm_code"] or ""):
+        raise ValueError("Wrong confirmation code. Check the code sent to your phone.")
+    conn.execute("UPDATE reservations SET status = 'confirmed' WHERE id = ?",
+                 (reservation_id,))
+    conn.commit()
+    return {"id": row["id"], "confirmation_code": row["confirmation_code"],
+            "status": "confirmed", "date": row["date"], "time": row["time"],
+            "party_size": row["party_size"]}
 
 
 def slot_availability(conn, res_date):
+    expire_stale_holds(conn)
     rows = conn.execute(
         """SELECT time, COUNT(*) AS tables, COALESCE(SUM(party_size),0) AS covers
-           FROM reservations WHERE date = ? AND status='confirmed' GROUP BY time""",
+           FROM reservations WHERE date = ? AND status IN ('confirmed','hold')
+           GROUP BY time""",
         (res_date,),
     ).fetchall()
     used = {r["time"]: r for r in rows}
@@ -215,6 +377,79 @@ def slot_availability(conn, res_date):
          "tables_left": SLOT_CAPACITY_TABLES - (used[t]["tables"] if t in used else 0)}
         for t in TIME_SLOTS
     ]
+
+
+def mark_no_show(conn, reservation_id):
+    """Owner marks a no-show: reputation counter up, flag at 2+."""
+    row = conn.execute("SELECT * FROM reservations WHERE id = ?",
+                       (reservation_id,)).fetchone()
+    if not row:
+        raise ValueError("Reservation not found.")
+    conn.execute("UPDATE reservations SET status = 'no_show' WHERE id = ?",
+                 (reservation_id,))
+    if row["customer_id"]:
+        conn.execute(
+            """UPDATE customers SET no_show_count = no_show_count + 1,
+               prank_flag = CASE WHEN no_show_count + 1 >= 2 THEN 1
+                                 ELSE prank_flag END
+               WHERE id = ?""", (row["customer_id"],))
+    conn.commit()
+    cust = conn.execute("SELECT no_show_count, prank_flag FROM customers WHERE id = ?",
+                        (row["customer_id"],)).fetchone()
+    return {"id": reservation_id, "status": "no_show",
+            "customer_no_shows": cust["no_show_count"] if cust else None,
+            "deposit_required_next_time": bool(cust and cust["prank_flag"])}
+
+
+def suspicious_reservation_sources(conn, min_events=3):
+    """Owner alert feed: phones/IPs with many expired holds, no-shows or
+    cancellations — the prank pattern."""
+    expire_stale_holds(conn)
+    by_phone = conn.execute(
+        """SELECT phone, COUNT(*) AS events,
+                  SUM(status='expired') AS expired_holds,
+                  SUM(status='no_show') AS no_shows,
+                  SUM(status='cancelled') AS cancelled
+           FROM reservations
+           WHERE status IN ('expired','no_show','cancelled')
+           GROUP BY phone HAVING events >= ? ORDER BY events DESC LIMIT 20""",
+        (min_events,),
+    ).fetchall()
+    by_ip = conn.execute(
+        """SELECT source_ip, COUNT(*) AS bookings, COUNT(DISTINCT phone) AS phones
+           FROM reservations
+           WHERE source_ip IS NOT NULL AND date >= ?
+           GROUP BY source_ip HAVING bookings >= ? ORDER BY bookings DESC LIMIT 20""",
+        (today().isoformat(), min_events),
+    ).fetchall()
+    return {"phones": [dict(r) for r in by_phone],
+            "ips": [dict(r) for r in by_ip]}
+
+
+def cancel_reservations_from_source(conn, phone=None, source_ip=None):
+    """One-tap owner cleanup: cancel all active holds/bookings from a
+    phone or IP, and flag the phone(s) involved."""
+    if not phone and not source_ip:
+        raise ValueError("Provide phone or source_ip.")
+    expire_stale_holds(conn)
+    if phone:
+        rows = conn.execute(
+            """SELECT id, customer_id FROM reservations
+               WHERE phone = ? AND status IN ('hold','confirmed') AND date >= ?""",
+            (phone, today().isoformat())).fetchall()
+    else:
+        rows = conn.execute(
+            """SELECT id, customer_id FROM reservations
+               WHERE source_ip = ? AND status IN ('hold','confirmed') AND date >= ?""",
+            (source_ip, today().isoformat())).fetchall()
+    for r in rows:
+        conn.execute("UPDATE reservations SET status = 'cancelled' WHERE id = ?",
+                     (r["id"],))
+        if r["customer_id"]:
+            conn.execute("UPDATE customers SET prank_flag = 1 WHERE id = ?",
+                         (r["customer_id"],))
+    conn.commit()
+    return {"cancelled": len(rows), "phone": phone, "source_ip": source_ip}
 
 
 # ------------------------------------------------------------------- feedback

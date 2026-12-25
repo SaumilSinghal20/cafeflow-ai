@@ -287,13 +287,20 @@ async function loadAvailability(date) {
 }
 
 /* ------------------------------------------------------------ forms */
+const reserveFormRenderedAt = Date.now();
 $("#reserveForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   const seatPreference = f.seat_preference; delete f.seat_preference;
   f.party_size = Number(f.party_size);
+  f.form_started_at = reserveFormRenderedAt;
   try {
-    const r = await post("/api/reservations", f);
+    let r = await post("/api/reservations", f);
+    if (r.status === "hold" && r.demo_confirm_code) {
+      // Demo: code would arrive by WhatsApp/SMS in production; here the
+      // demo API returns it (labelled) so confirmation stays frictionless.
+      r = await post(`/api/reservations/${r.id}/confirm`, { confirm_code: r.demo_confirm_code });
+    }
     toast("Table reserved — see you soon");
     msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}.`, true);
     loadAvailability(f.date);

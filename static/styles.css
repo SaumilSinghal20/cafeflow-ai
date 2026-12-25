@@ -366,6 +366,7 @@ html[data-theme="dark"] .offers-band{background:#1d4633}
   box-shadow:0 0 0 4px rgba(44,95,71,.14)}
 .form-row{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
 .form-msg{font-size:.94rem;min-height:1.3em;margin:.8rem 0 0}
+.form-note{font-size:.85rem;opacity:.75;margin:.4rem 0 0}
 .form-msg.ok{color:var(--green);font-weight:600}
 .form-msg.err{color:#a02c1c;font-weight:600}
 html[data-theme="dark"] .form-msg.err{color:#f0a08e}

@@ -304,6 +304,9 @@
       </div>
       <label>Your table <input name="seat_preference" id="seatPreference" value="Window table W2" readonly></label>
       <label>Guests <input name="party_size" type="number" min="1" max="20" value="2" required></label>
+      <!-- honeypot: hidden from humans, bots fill it (anti-prank) -->
+      <input name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+      <p class="form-note">Free for up to 6 guests. We hold your table for 10 minutes while you confirm the code sent to your phone.</p>
       <button class="btn wide" type="submit">Confirm reservation</button>
       <p class="form-msg" id="reserveMsg"></p>
     </form>
