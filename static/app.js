@@ -14,48 +14,200 @@ function table(rows) {
   return `<table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>` +
     `<tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${esc(r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
-
-/* ------------------------------------------------------------ public site */
-let MENU = [];
-const visitList = new Map();
 function toast(text) {
   const t = $("#toast"); t.textContent = text; t.classList.remove("hidden");
   clearTimeout(t._timer); t._timer = setTimeout(() => t.classList.add("hidden"), 2600);
 }
-function renderMenu(filter = "All") {
-  const items = MENU.filter((m) => filter === "All" || m.category === filter);
-  $("#menuGrid").innerHTML = items.map((m, i) => `
-    <article class="menu-card" style="animation-delay:${Math.min(i * 55, 440)}ms">
-      <div class="menu-photo">
-        <img class="fade" src="${esc(m.img)}" alt="${esc(m.item)} at Brew and Bean" loading="lazy" onload="this.classList.add('loaded')">
-        ${m.tag ? `<span class="menu-tag">${esc(m.tag)}</span>` : ""}
-      </div>
-      <div class="menu-body">
-        <span class="menu-cat">${esc(m.category)}</span>
-        <h3>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}</h3>
-        <p class="menu-desc">${esc(m.desc || "")}</p>
-        <p class="menu-notes">${esc(menuNote(m))}</p>
-        <div class="menu-foot">
-          <span class="menu-price">₹${m.price}</span>
-          <button type="button" class="add-btn ${visitList.has(m.item) ? "added" : ""}" data-add="${esc(m.item)}"
-            aria-label="Add ${esc(m.item)} to your list">${visitList.has(m.item) ? "✓" : "+"}</button>
-        </div>
-      </div>
-    </article>`).join("");
-  document.querySelectorAll("[data-add]").forEach((b) =>
-    b.addEventListener("click", () => toggleListItem(b.dataset.add)));
+
+/* Photos: Pexels CDN is the PRIMARY source everywhere (local copies are not
+   deployed). Every URL below was verified HTTP 200. Credits: static/img/CREDITS.md */
+const PX = (id, w = 1200) => `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=${w}`;
+const PHOTOS = {
+  "hero-interior.jpg": PX(12389014, 1600), "iced-latte.jpg": PX(9454726),
+  "croissant.jpg": PX(35135152), "friends.jpg": PX(12191303),
+  "friends2.jpg": PX(4920888), "cappuccino.jpg": PX(2112749),
+  "chai.jpg": PX(5947062), "sandwich.jpg": PX(31402793),
+  "pasta.jpg": "https://images.pexels.com/photos/19098019/pexels-photo-19098019.png?auto=compress&cs=tinysrgb&w=1200",
+  "barista.jpg": PX(312420), "matcha.jpg": PX(32713603),
+  "brownie.jpg": PX(9778158), "study.jpg": PX(4442096),
+};
+const photoFor = (src) => PHOTOS[String(src || "").split("/").pop()] || src;
+
+/* ------------------------------------------------------------ floor plan */
+const TABLES = [
+  { id: "W1", name: "Window table W1", zone: "Window row", x: 175, y: 150, r: 34, chairs: 2, capacity: "2 guests",
+    vibe: "Golden-hour matcha for two. The glass, the road, the light doing all the work.",
+    best: "5 – 7 PM", order: "Dirty Matcha + Strawberry Matcha", snap: true,
+    img: PX(8472178), alt: "Two matcha lattes on a light wood table by the window" },
+  { id: "W2", name: "Window table W2", zone: "Window row", x: 330, y: 150, r: 34, chairs: 2, capacity: "2 guests",
+    vibe: "The famous one. Morning sun throws leaf shadows across the wood — our most photographed seat.",
+    best: "10 AM – 12 PM", order: "Taj Spanish Iced Latte + Butter Croissant", snap: true,
+    img: PX(26558166), alt: "Latte art cup in dappled sunlight and shadow on a wooden table" },
+  { id: "W3", name: "Window table W3", zone: "Window row", x: 485, y: 150, r: 34, chairs: 2, capacity: "2 guests",
+    vibe: "Quieter end of the glass. A book, a chai, and Fatehabad Road going about its day.",
+    best: "11 AM – 2 PM", order: "Masala Chai + Butter Croissant",
+    img: PX(2983022), alt: "Bright plant-filled cafe interior with wooden tables by the windows" },
+  { id: "C1", name: "Corner table C1", zone: "Plant corner", x: 178, y: 282, r: 38, chairs: 2, capacity: "2 guests",
+    vibe: "Wrapped in green. Soft light all day, the matcha photographs itself here.",
+    best: "All day", order: "Strawberry Matcha", snap: true,
+    img: PX(14430999), alt: "Matcha latte with latte art in a ceramic cup in soft light" },
+  { id: "C2", name: "Corner table C2", zone: "Lamp corner", x: 575, y: 320, r: 38, chairs: 2, capacity: "2 guests",
+    vibe: "Under the pendant lamps. After seven this is the date table — low voices, warm light, dessert.",
+    best: "7 – 11 PM", order: "Basque Cheesecake + Taj Spanish Iced Latte", snap: true,
+    img: PX(776538), alt: "Pendant lamps glowing warmly over the cafe in the evening" },
+  { id: "S1", name: "Study seat S1", zone: "Study counter", x: 118, y: 232, r: 24, chairs: 1, capacity: "1 guest",
+    vibe: "Plug point, patient Wi-Fi, nobody hovering. Your chapter-four seat.",
+    best: "11 AM – 5 PM", order: "Vietnamese Cold Brew",
+    img: PX(3766227), alt: "Student working on a laptop by a cafe window with coffee" },
+  { id: "S2", name: "Study seat S2", zone: "Study counter", x: 118, y: 322, r: 24, chairs: 1, capacity: "1 guest",
+    vibe: "Middle of the counter, espresso machine soundtrack at a respectful distance.",
+    best: "11 AM – 5 PM", order: "Cappuccino, then a croissant at hour two",
+    img: PX(1851464), alt: "Woman working on a laptop at a cafe table with coffee" },
+  { id: "S3", name: "Study seat S3", zone: "Study counter", x: 118, y: 412, r: 24, chairs: 1, capacity: "1 guest",
+    vibe: "End seat, wall on one side, plants on the other. Deep-work approved.",
+    best: "11 AM – 5 PM", order: "Masala Chai + Grilled Sandwich",
+    img: PX(6612807), alt: "Calm laptop work session in a cafe corner" },
+  { id: "G1", name: "Group table G1", zone: "The big round table", x: 360, y: 385, r: 62, chairs: 6, capacity: "4–6 guests",
+    vibe: "The loud-in-a-good-way table. Shared plates, order in rounds, flat-lay from above at noon.",
+    best: "12 – 3 PM, weekends", order: "Shared bakes + matcha + cold brew tonic", snap: true,
+    img: PX(4920853), alt: "Friends laughing together around a cafe table with coffee" },
+  { id: "B1", name: "Bar seat B1", zone: "Espresso bar", x: 628, y: 205, r: 23, chairs: 1, capacity: "1 guest",
+    vibe: "Front row to the pour. Watch your latte art happen, then photograph it close.",
+    best: "10 AM – 12 PM", order: "Cappuccino in ceramic", snap: true,
+    img: PX(15747026), alt: "Leaf latte art close-up in a ceramic cup at the bar" },
+  { id: "B2", name: "Bar seat B2", zone: "Espresso bar", x: 628, y: 290, r: 23, chairs: 1, capacity: "1 guest",
+    vibe: "Ten-minute caffeine, done properly. In, poured, out — or stay for the aroma.",
+    best: "Anytime", order: "Cold Brew Tonic",
+    img: PX(302897), alt: "Barista pouring steamed milk from a steel pitcher" },
+  { id: "B3", name: "Bar seat B3", zone: "Espresso bar", x: 628, y: 375, r: 23, chairs: 1, capacity: "1 guest",
+    vibe: "Next to the bakes case. Dangerous seat. The cheesecake is right there.",
+    best: "4 – 7 PM", order: "Basque Cheesecake + Masala Chai",
+    img: PX(2478351), alt: "Flat lay of latte art and a slice of cake on a cafe table" },
+];
+let selectedTable = TABLES.find((t) => t.id === "W2");
+let busyTables = new Set();
+
+function chairPositions(t) {
+  const out = [];
+  for (let i = 0; i < t.chairs; i++) {
+    const a = (i / t.chairs) * Math.PI * 2 - Math.PI / 2;
+    out.push([t.x + Math.cos(a) * (t.r + 17), t.y + Math.sin(a) * (t.r + 17)]);
+  }
+  return out;
 }
-function menuNote(m){
-  const notes={"Taj Spanish Iced Latte":"tasting note · condensed milk, cocoa finish","Vietnamese Cold Brew":"tasting note · dark, sweet, slow","Basque Cheesecake":"tasting note · caramelised top, molten centre","Strawberry Matcha":"tasting note · ceremonial matcha, strawberry milk","Dirty Matcha":"tasting note · grassy matcha, espresso edge","Cold Brew Tonic":"tasting note · orange peel, bright bitterness","Butter Croissant":"baked at dawn · laminated over two days"};
-  return notes[m.item] || (m.category==="Coffee" ? "house espresso blend · oat milk on request" : m.category==="All-Day Kitchen" ? "made to order · ask for Jain / less spicy" : "small batch · made to order");
+function renderFloorPlan() {
+  $("#planTables").innerHTML = TABLES.map((t) => `
+    <g class="plan-table ${busyTables.has(t.id) ? "busy" : ""} ${selectedTable.id === t.id ? "selected" : ""}"
+       data-table="${t.id}" tabindex="0" role="button"
+       aria-label="${esc(t.name)}, ${esc(t.capacity)}${busyTables.has(t.id) ? ", likely taken today" : ""}${t.snap ? ", photo spot" : ""}">
+      ${chairPositions(t).map(([cx, cy]) => `<circle class="chair" cx="${cx.toFixed(0)}" cy="${cy.toFixed(0)}" r="11"/>`).join("")}
+      <circle class="top" cx="${t.x}" cy="${t.y}" r="${t.r}"/>
+      <text x="${t.x}" y="${t.y + 5}">${t.id}</text>
+      ${t.snap ? `<circle class="snap-dot" cx="${t.x + t.r * 0.78}" cy="${t.y - t.r * 0.78}" r="6"/>` : ""}
+    </g>`).join("");
+  document.querySelectorAll("[data-table]").forEach((g) => {
+    const pick = () => selectTable(g.dataset.table, false);
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+  });
+}
+function selectTable(id, scrollToReserve) {
+  const t = TABLES.find((x) => x.id === id); if (!t) return;
+  selectedTable = t;
+  renderFloorPlan();
+  const busy = busyTables.has(t.id);
+  $("#tableDetail").innerHTML = `
+    <figure><img src="${t.img}" alt="${esc(t.alt)}">
+      <figcaption>${esc(t.zone)}${t.snap ? " · photo spot" : ""}</figcaption></figure>
+    <div class="table-detail-body">
+      <p class="eyebrow">${esc(t.zone)}</p>
+      <h3>${esc(t.name)}</h3>
+      <p>${esc(t.vibe)}</p>
+      ${busy ? `<p class="busy-note">Likely taken at peak today — reserve early or pick a neighbour.</p>` : ""}
+      <div class="table-facts">
+        <div><span>Seats</span><strong>${esc(t.capacity)}</strong></div>
+        <div><span>Best light / time</span><strong>${esc(t.best)}</strong></div>
+        <div><span>Order for the frame</span><strong>${esc(t.order)}</strong></div>
+        <div><span>Status today</span><strong>${busy ? "Filling fast" : "Free to reserve"}</strong></div>
+      </div>
+      <button class="btn wide" type="button" id="reserveThisTable">Reserve ${esc(t.name)}</button>
+    </div>`;
+  $("#seatPreference").value = t.name;
+  $("#selectedTableSummary").innerHTML =
+    `Your table: <strong>${esc(t.name)}</strong> (${esc(t.zone.toLowerCase())}, ${esc(t.capacity)}) — change it on the floor plan.`;
+  const party = document.querySelector('#reserveForm input[name="party_size"]');
+  if (party) party.value = t.chairs >= 4 ? 4 : Math.max(1, t.chairs);
+  $("#reserveThisTable").addEventListener("click", () => {
+    toast(`${t.name} selected — pick a date and time`);
+    $("#reserve").scrollIntoView({ behavior: "smooth" });
+  });
+  if (scrollToReserve) $("#reserve").scrollIntoView({ behavior: "smooth" });
+}
+
+/* ------------------------------------------------------------ menu chapters */
+let MENU = [];
+const visitList = new Map();
+const CHAPTERS = [
+  { category: "Signature", title: "Signature", intro: "The drinks people cross Agra for. Start here.",
+    img: PX(9454726, 1400), caption: "Taj Spanish Iced Latte", alt: "Espresso poured over cold milk and ice" },
+  { category: "Coffee", title: "Coffee", intro: "House espresso blend, ceramic cups, chai spiced properly.",
+    img: PX(302903, 1400), caption: "Rosetta, poured by hand", alt: "Latte art rosetta in a white cup on dark wood" },
+  { category: "Cold & Matcha", title: "Cold & Matcha", intro: "Whisked, shaken and poured over clear ice.",
+    img: PX(32713603, 1400), caption: "Matcha, whisked to order", alt: "Iced matcha latte beside a bamboo whisk" },
+  { category: "Bakes & Desserts", title: "Bakes & Desserts", intro: "Small batches, baked before you wake up.",
+    img: PX(35135152, 1400), caption: "First bakes of the day", alt: "Golden butter croissant beside a cup of coffee" },
+  { category: "All-Day Kitchen", title: "All-Day Kitchen", intro: "Made to order, Jain and less-spicy on request.",
+    img: PHOTOS["pasta.jpg"], caption: "Pasta, tossed to order", alt: "Creamy pasta plated in the cafe kitchen" },
+];
+function menuNote(m) {
+  const notes = { "Taj Spanish Iced Latte": "condensed milk, cocoa finish", "Vietnamese Cold Brew": "dark, sweet, slow",
+    "Basque Cheesecake": "caramelised top, molten centre", "Strawberry Matcha": "ceremonial matcha, strawberry milk",
+    "Dirty Matcha": "grassy matcha, espresso edge", "Cold Brew Tonic": "orange peel, bright bitterness",
+    "Butter Croissant": "laminated over two days" };
+  return notes[m.item] || (m.category === "Coffee" ? "house blend · oat milk on request"
+    : m.category === "All-Day Kitchen" ? "made to order" : "small batch · made to order");
+}
+function addButton(item) {
+  const added = visitList.has(item);
+  return `<button type="button" class="add-btn ${added ? "added" : ""}" data-add="${esc(item)}"
+    aria-label="${added ? "Remove" : "Add"} ${esc(item)} ${added ? "from" : "to"} your list">${added ? "✓" : "+"}</button>`;
+}
+function renderMenu() {
+  $("#menuRail").innerHTML = CHAPTERS.map((ch, ci) => {
+    const items = MENU.filter((m) => m.category === ch.category);
+    if (!items.length) return "";
+    return `<article class="chapter" data-chapter="${esc(ch.category)}">
+      <figure class="chapter-photo"><img src="${ch.img}" alt="${esc(ch.alt)}" loading="lazy">
+        <figcaption>${esc(ch.caption)}</figcaption></figure>
+      <div class="chapter-body">
+        <p class="eyebrow">Chapter ${String(ci + 1).padStart(2, "0")}</p>
+        <h3>${esc(ch.title)}</h3>
+        <p class="chapter-intro">${esc(ch.intro)}</p>
+        ${items.map((m) => `<div class="menu-row">
+          <div><h4>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}${m.tag ? ` <span class="notes">· ${esc(m.tag)}</span>` : ""}</h4>
+          <p>${esc(m.desc || "")}</p><p class="notes">${esc(menuNote(m))}</p></div>
+          <span class="menu-price">₹${m.price}</span>${addButton(m.item)}
+        </div>`).join("")}
+      </div></article>`;
+  }).join("");
+  bindAddButtons();
+  updateRailProgress();
+}
+function bindAddButtons() {
+  document.querySelectorAll("[data-add]").forEach((b) => {
+    if (b._bound) return; b._bound = true;
+    b.addEventListener("click", () => toggleListItem(b.dataset.add));
+  });
 }
 function toggleListItem(name) {
   const item = MENU.find((m) => m.item === name); if (!item) return;
   if (visitList.has(name)) { visitList.delete(name); toast(`${name} removed from your list`); }
   else { visitList.set(name, item); toast(`${name} saved to your list`); }
   $("#listCount").textContent = visitList.size;
-  const active = document.querySelector(".menu-tab.active");
-  renderMenu(active ? active.dataset.filter : "All");
+  document.querySelectorAll(`[data-add="${CSS.escape(name)}"]`).forEach((b) => {
+    const added = visitList.has(name);
+    b.classList.toggle("added", added); b.textContent = added ? "✓" : "+";
+  });
   renderList();
 }
 function renderList() {
@@ -64,55 +216,26 @@ function renderList() {
     <div class="list-item"><div><strong>${esc(m.item)}</strong><br><small class="muted">${esc(m.category)}</small></div>
     <div>₹${m.price} <button type="button" data-remove="${esc(m.item)}">Remove</button></div></div>`).join("")
     : "<p class='muted'>Tap + on any menu item to save it for your visit.</p>";
-  $("#listTotal").textContent = items.length
-    ? `Estimated total ₹${items.reduce((a, m) => a + m.price, 0)}` : "";
+  $("#listTotal").textContent = items.length ? `Estimated total ₹${items.reduce((a, m) => a + m.price, 0)}` : "";
   document.querySelectorAll("[data-remove]").forEach((b) =>
     b.addEventListener("click", () => toggleListItem(b.dataset.remove)));
 }
-const VIBES = {
-  study: { img: "/img/study.jpg", alt: "Student working on a laptop by a cafe window with coffee",
-    title: "The window seat, a plug point, no one rushing you.",
-    body: "Settle in with something cold that lasts, a bake for the second hour, and Wi-Fi that keeps up.",
-    picks: ["Vietnamese Cold Brew", "Butter Croissant", "Masala Chai"],
-    time: "11 AM – 4 PM", table: "Window two-seater" },
-  date: { img: "/img/friends.jpg", alt: "Two people laughing over coffee at a cafe counter",
-    title: "Golden hour, two glasses, one shared dessert.",
-    body: "Come as the light turns. Order the signature for both of you and split the cheesecake — or don't.",
-    picks: ["Taj Spanish Iced Latte", "Strawberry Matcha", "Basque Cheesecake"],
-    time: "5 – 7 PM", table: "Corner table, softer light" },
-  friends: { img: "/img/friends2.jpg", alt: "Friends sharing coffee around a round cafe table",
-    title: "The big table is yours. Order in rounds.",
-    body: "Matcha for one, cold brew tonic for another, pasta in the middle. Nobody has to agree on anything.",
-    picks: ["Dirty Matcha", "Cold Brew Tonic", "Pesto Pasta"],
-    time: "12 – 3 PM, weekends", table: "Round table for 4–6" },
-  quick: { img: "/img/barista.jpg", alt: "Barista pouring latte art into a cup",
-    title: "In, caffeinated, out — in ten minutes.",
-    body: "Order at the counter, watch it being poured, take the croissant to go if the day is moving fast.",
-    picks: ["Cappuccino", "Butter Croissant", "Cold Brew Tonic"],
-    time: "10 AM – 12 PM", table: "Counter seat" },
-};
-function renderVibe(key) {
-  const v = VIBES[key]; if (!v) return;
-  const picks = v.picks.map((name) => MENU.find((m) => m.item === name)).filter(Boolean);
-  $("#vibePanel").innerHTML = `
-    <div class="vibe-photo"><img src="${v.img}" alt="${esc(v.alt)}" loading="lazy"></div>
-    <div class="vibe-body">
-      <h3>${esc(v.title)}</h3><p>${esc(v.body)}</p>
-      <ul class="vibe-picks">${picks.map((m) =>
-        `<li><span>${esc(m.item)}</span><b>₹${m.price}</b></li>`).join("")}</ul>
-      <div class="vibe-meta">
-        <span>Best time<strong>${esc(v.time)}</strong></span>
-        <span>Ask for<strong>${esc(v.table)}</strong></span>
-      </div>
-      <a class="btn" href="#reserve">Reserve for this</a>
-    </div>`;
+function updateRailProgress() {
+  const rail = $("#menuRail"), bar = $("#railProgress");
+  if (!rail || !bar) return;
+  const max = rail.scrollWidth - rail.clientWidth;
+  const ratio = max > 0 ? rail.scrollLeft / max : 0;
+  const width = Math.max(10, (rail.clientWidth / Math.max(rail.scrollWidth, 1)) * 100);
+  bar.style.width = width + "%";
+  bar.style.marginLeft = (ratio * (100 - width)) + "%";
 }
+
+/* ------------------------------------------------------------ data loading */
 async function loadCafe() {
-  $("#menuGrid").innerHTML = Array.from({ length: 8 }, () => '<div class="shimmer"></div>').join("");
+  $("#menuRail").innerHTML = '<div class="shimmer"></div><div class="shimmer"></div>';
   const data = await api("/api/cafe");
-  MENU = data.menu;
-  renderMenu("All");
-  renderVibe("study");
+  MENU = data.menu.map((m) => ({ ...m, img: photoFor(m.img) }));
+  renderMenu();
   renderOffers(data.offers);
   $("#timeSelect").innerHTML = data.time_slots.map((t) => `<option>${t}</option>`).join("");
   const dateInput = document.querySelector('#reserveForm input[name="date"]');
@@ -123,25 +246,38 @@ async function loadCafe() {
 }
 function renderOffers(offers) {
   $("#offersGrid").innerHTML = offers.length ? offers.map((o) =>
-    `<div class="offer-card"><h3>${esc(o.title)}</h3>
-     <div class="code-row"><span class="code">${esc(o.coupon_code)}</span>
+    `<div class="offer-row"><h3>${esc(o.title)}</h3>
+     <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
      <button type="button" class="copy-btn" data-copy="${esc(o.coupon_code)}">Copy code</button></div>
-     <p><small>Valid till ${esc(o.ends_on)} · code set by the owner</small></p></div>`).join("")
-    : "<p class='muted'>No live offers right now. The Spanish latte is still here.</p>";
+     <small>Valid till ${esc(o.ends_on)} · code set by the owner, never by the system</small></div>`).join("")
+    : `<div class="offer-row"><h3>No live offers right now.</h3><small>The Spanish latte is still here.</small></div>`;
   document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(`Code ${b.dataset.copy} copied`); }
     catch { toast(`Your code is ${b.dataset.copy}`); }
   }));
-  const pulseOffer=$("#pulseOffer"); if(pulseOffer) pulseOffer.textContent=offers.length?`${offers[0].title} · ${offers[0].coupon_code}`:"No live offer today";
   $("#heroOffer").textContent = offers.length
-    ? `Live offer: ${offers[0].title} — use code ${offers[0].coupon_code} (till ${offers[0].ends_on})`
+    ? `${offers[0].title} — code ${offers[0].coupon_code} (till ${offers[0].ends_on})`
     : "Fresh coffee, warm croissants, quiet corners.";
 }
 async function loadAvailability(date) {
   const data = await api(`/api/availability?date=${date}`);
-  const todayStr=new Date().toISOString().slice(0,10);
-  if(date===todayStr){const open=data.slots.filter(x=>x.covers_left>0);const seats=open.reduce((a,x)=>a+Math.max(x.covers_left,0),0);
-    const el=$("#pulseSlots"); if(el) el.textContent=open.length?`${open.length} reservation slots left today · ${seats} seats`:"Reservations full today — walk-ins welcome";}
+  const todayStr = new Date().toISOString().slice(0, 10);
+  if (date === todayStr) {
+    const open = data.slots.filter((x) => x.covers_left > 0);
+    const seats = open.reduce((a, x) => a + Math.max(x.covers_left, 0), 0);
+    $("#pulseSlots").textContent = open.length
+      ? `${open.length} reservation slots left today · ${seats} seats`
+      : "Reservations full today — walk-ins welcome";
+    /* Demo floor tint: busiest slots imply some tables likely taken. */
+    const totalCapacity = data.slots.length ? Math.max(...data.slots.map((s) => s.covers_left + (s.covers_booked || 0)), 40) : 40;
+    const avgBookedRatio = data.slots.length
+      ? data.slots.reduce((a, s) => a + Math.max(0, 1 - s.covers_left / totalCapacity), 0) / data.slots.length : 0;
+    const busyCount = Math.round(avgBookedRatio * TABLES.length);
+    const order = ["W2", "C2", "G1", "W1", "B1", "C1", "W3", "S2", "B3", "S1", "B2", "S3"];
+    busyTables = new Set(order.slice(0, Math.min(busyCount, 6)));
+    if (busyTables.has(selectedTable.id)) busyTables.delete(selectedTable.id);
+    selectTable(selectedTable.id, false);
+  }
   $("#availability").innerHTML = data.slots.map((s) =>
     `<button type="button" data-slot="${s.time}" ${s.covers_left <= 0 ? "disabled" : ""}>${s.time} · ${Math.max(s.covers_left, 0)} seats left</button>`).join("");
   document.querySelectorAll("[data-slot]").forEach((b) => b.addEventListener("click", () => {
@@ -150,14 +286,16 @@ async function loadAvailability(date) {
   }));
 }
 
+/* ------------------------------------------------------------ forms */
 $("#reserveForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
-  const seatPreference=f.seat_preference; delete f.seat_preference;
+  const seatPreference = f.seat_preference; delete f.seat_preference;
   f.party_size = Number(f.party_size);
   try {
     const r = await post("/api/reservations", f);
-    toast("Table reserved — see you soon"); msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}${seatPreference?` · seat preference: ${seatPreference}`:""}.`, true);
+    toast("Table reserved — see you soon");
+    msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}.`, true);
     loadAvailability(f.date);
   } catch (err) { msg($("#reserveMsg"), err.message, false); }
 });
@@ -177,7 +315,7 @@ $("#redeemForm").addEventListener("submit", async (e) => {
   } catch (err) { msg($("#redeemMsg"), err.message, false); }
 });
 
-/* ------------------------------------------------------------------- chat */
+/* ------------------------------------------------------------ chat */
 $("#chatToggle").addEventListener("click", () => {
   const box = $("#chatBox"); box.classList.toggle("hidden");
   $("#chatToggle").setAttribute("aria-expanded", String(!box.classList.contains("hidden")));
@@ -200,7 +338,7 @@ $("#chatForm").addEventListener("submit", (e) => {
 document.querySelectorAll("[data-chat]").forEach((b) =>
   b.addEventListener("click", () => sendChat(b.dataset.chat)));
 
-/* ------------------------------------------------------------------ owner */
+/* ------------------------------------------------------------ owner */
 $("#ownerToggle").addEventListener("click", () => {
   $("#ownerPanel").classList.toggle("hidden");
   $("#ownerPanel").scrollIntoView({ behavior: "smooth" });
@@ -244,26 +382,23 @@ $("#askForm").addEventListener("submit", async (e) => {
 document.querySelectorAll(".chips button").forEach((b) =>
   b.addEventListener("click", () => ask(b.dataset.q)));
 
-/* --------------------------------------------------------- banner generator */
+/* Banner generator: background photo from Pexels CDN (CORS-enabled), exact
+   text drawn by code. Coupon code comes only from the owner. */
 const bannerImg = new Image();
 bannerImg.crossOrigin = "anonymous";
-bannerImg.onerror = () => {
-  const fb = (window.__cafeflowPhotoFallback || {})["iced-latte.jpg"];
-  if (fb && bannerImg.src !== fb) bannerImg.src = fb;
-};
-bannerImg.src = "/banner.webp";
+bannerImg.src = PX(9454726, 1400);
 function drawBanner(canvas, parsed, couponCode) {
   const ctx = canvas.getContext("2d");
   const W = canvas.width, H = canvas.height;
-  // Background photo (AI-generated demo asset), cropped to fill.
-  const scale = Math.max(W / bannerImg.width, H / bannerImg.height);
-  const w = bannerImg.width * scale, h = bannerImg.height * scale;
-  ctx.drawImage(bannerImg, (W - w) / 2, (H - h) / 2, w, h);
-  // Cream panel on the left for exact, readable text (drawn by code, not AI).
+  if (bannerImg.complete && bannerImg.naturalWidth) {
+    const scale = Math.max(W / bannerImg.naturalWidth, H / bannerImg.naturalHeight);
+    const w = bannerImg.naturalWidth * scale, h = bannerImg.naturalHeight * scale;
+    ctx.drawImage(bannerImg, (W - w) / 2, (H - h) / 2, w, h);
+  } else { ctx.fillStyle = "#1d4633"; ctx.fillRect(0, 0, W, H); }
   const panelW = W * (W > H ? 0.46 : 0.86);
-  ctx.fillStyle = "rgba(250,246,239,0.94)";
+  ctx.fillStyle = "rgba(251,247,236,0.95)";
   ctx.fillRect(0, 0, panelW, H);
-  ctx.fillStyle = "#1e4634";
+  ctx.fillStyle = "#1d4633";
   ctx.textBaseline = "middle";
   const x = panelW * 0.12;
   ctx.font = `500 ${H * 0.16}px Georgia, serif`;
@@ -271,14 +406,14 @@ function drawBanner(canvas, parsed, couponCode) {
   ctx.font = `italic 500 ${H * 0.085}px Georgia, serif`;
   ctx.fillText(parsed.subtitle, x, H * 0.50);
   ctx.font = `${H * 0.045}px Helvetica, Arial, sans-serif`;
-  ctx.fillStyle = "#6b6f63";
+  ctx.fillStyle = "#7d6b57";
   ctx.fillText(parsed.duration_label.toUpperCase(), x, H * 0.62);
   if (couponCode) {
-    ctx.strokeStyle = "#b07d2b"; ctx.setLineDash([8, 6]); ctx.lineWidth = 2;
+    ctx.strokeStyle = "#a9761f"; ctx.setLineDash([8, 6]); ctx.lineWidth = 2;
     const bw = panelW * 0.62, bh = H * 0.11, by = H * 0.72;
     ctx.strokeRect(x, by, bw, bh);
     ctx.setLineDash([]);
-    ctx.fillStyle = "#1e4634";
+    ctx.fillStyle = "#1d4633";
     ctx.font = `bold ${H * 0.055}px Helvetica, Arial, sans-serif`;
     ctx.fillText(couponCode.toUpperCase(), x + bw * 0.08, by + bh / 2);
   }
@@ -286,10 +421,7 @@ function drawBanner(canvas, parsed, couponCode) {
 async function previewBanner() {
   const f = Object.fromEntries(new FormData($("#bannerForm")));
   const parsed = await post("/api/owner/banners/parse", { prompt: f.prompt });
-  const draw = () => {
-    drawBanner($("#bannerWide"), parsed, f.coupon_code);
-    drawBanner($("#bannerSquare"), parsed, f.coupon_code);
-  };
+  const draw = () => { drawBanner($("#bannerWide"), parsed, f.coupon_code); drawBanner($("#bannerSquare"), parsed, f.coupon_code); };
   if (bannerImg.complete) draw(); else bannerImg.onload = draw;
   return parsed;
 }
@@ -315,7 +447,6 @@ function download(canvasId, name) {
 $("#dlWide").addEventListener("click", (e) => { e.preventDefault(); download("#bannerWide", "cafe-offer-banner-16x9.png"); });
 $("#dlSquare").addEventListener("click", (e) => { e.preventDefault(); download("#bannerSquare", "cafe-offer-banner-square.png"); });
 
-/* ---------------------------------------------------------------- campaign */
 $("#campaignForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
@@ -330,18 +461,13 @@ $("#campaignForm").addEventListener("submit", async (e) => {
   } catch (err) { msg($("#campaignMsg"), err.message, false); }
 });
 
-
-/* ------------------------------------------------------- interactions */
+/* ------------------------------------------------------------ interactions */
 document.querySelectorAll(".menu-tab").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".menu-tab").forEach((x) => x.classList.toggle("active", x === b));
-  renderMenu(b.dataset.filter);
-}));
-document.querySelectorAll(".vibe-tab").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll(".vibe-tab").forEach((x) => {
-    x.classList.toggle("active", x === b);
-    x.setAttribute("aria-selected", String(x === b));
-  });
-  renderVibe(b.dataset.vibe);
+  const rail = $("#menuRail");
+  if (b.dataset.filter === "All") { rail.scrollTo({ left: 0, behavior: "smooth" }); return; }
+  const chapter = rail.querySelector(`[data-chapter="${CSS.escape(b.dataset.filter)}"]`);
+  if (chapter) rail.scrollTo({ left: chapter.offsetLeft - rail.offsetLeft - 24, behavior: "smooth" });
 }));
 $("#listToggle").addEventListener("click", () => { renderList(); $("#listDrawer").classList.remove("hidden"); });
 $("#listClose").addEventListener("click", () => $("#listDrawer").classList.add("hidden"));
@@ -362,113 +488,110 @@ $("#feedbackForm").addEventListener("reset", () => setTimeout(() => { $("#rating
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const revealObserver = new IntersectionObserver((entries) => {
   entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); revealObserver.unobserve(e.target); } });
-}, { threshold: 0.12 });
+}, { threshold: 0.1 });
 document.querySelectorAll(".reveal").forEach((el) => revealObserver.observe(el));
+/* Safety net: never leave content invisible if IO misses (anchor jumps etc.) */
+function revealInView() {
+  document.querySelectorAll(".reveal:not(.in)").forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.top < window.innerHeight * 0.92 && r.bottom > 0) el.classList.add("in");
+  });
+}
+window.addEventListener("scroll", revealInView, { passive: true });
+window.addEventListener("load", revealInView);
+setTimeout(revealInView, 600);
 
 let ticking = false;
 window.addEventListener("scroll", () => {
   if (ticking) return; ticking = true;
   requestAnimationFrame(() => {
-    $("#topbar").classList.toggle("compact", window.scrollY > 40);
-    if (!reducedMotion) {
-      document.querySelectorAll("[data-parallax]").forEach((el) => {
-        const r = el.parentElement.getBoundingClientRect();
-        const offset = (r.top + r.height / 2 - window.innerHeight / 2) * Number(el.dataset.parallax);
-        el.style.translate = `0 ${offset.toFixed(1)}px`;
-      });
+    const y = window.scrollY;
+    $("#topbar").classList.toggle("solid", y > window.innerHeight * 0.72);
+    if (!reducedMotion && y < window.innerHeight * 1.2) {
+      const img = $("#heroImg");
+      if (img) img.style.translate = `0 ${(y * 0.22).toFixed(1)}px`;
     }
     ticking = false;
   });
 }, { passive: true });
 
-const gallery = $("#gallery");
-let drag = null;
-gallery.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, left: gallery.scrollLeft }; });
-window.addEventListener("pointermove", (e) => { if (drag) gallery.scrollLeft = drag.left - (e.clientX - drag.x); });
-window.addEventListener("pointerup", () => { drag = null; });
-
-loadCafe().catch((e) => console.error(e));
-
-
-/* ------------------------------------------------- theme, day, ritual, seats, pulse */
-function syncThemeButton(){
-  const dark=document.documentElement.dataset.theme==="dark";
-  const b=$("#themeToggle"); if(!b) return;
-  b.setAttribute("aria-pressed",String(dark));
-  b.setAttribute("aria-label",dark?"Switch to light mode":"Switch to dark mode");
+function makeDraggable(el) {
+  if (!el) return;
+  let drag = null;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button,a")) return;
+    drag = { x: e.clientX, left: el.scrollLeft, moved: false };
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 4) { drag.moved = true; el.classList.add("dragging"); }
+    el.scrollLeft = drag.left - dx;
+  });
+  window.addEventListener("pointerup", () => { drag = null; el.classList.remove("dragging"); });
 }
-$("#themeToggle")?.addEventListener("click",()=>{
-  const next=document.documentElement.dataset.theme==="dark"?"light":"dark";
-  document.documentElement.dataset.theme=next;
-  try{localStorage.setItem("cafeflow-theme",next);}catch(e){}
+makeDraggable($("#gallery"));
+makeDraggable($("#menuRail"));
+$("#menuRail").addEventListener("scroll", updateRailProgress, { passive: true });
+window.addEventListener("resize", updateRailProgress);
+
+/* Theme */
+function syncThemeButton() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const b = $("#themeToggle"); if (!b) return;
+  b.setAttribute("aria-pressed", String(dark));
+  b.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+}
+$("#themeToggle").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("cafeflow-theme", next); } catch (e) {}
   syncThemeButton();
-  toast(next==="dark"?"Night mode — espresso dark":"Daylight mode");
+  toast(next === "dark" ? "Night mode — lamps on" : "Daylight mode — window light");
 });
 syncThemeButton();
 
-const DAY_MOODS=[
- {key:"morning",from:10,to:13,label:"Morning",caption:"Morning · first bakes",img:"/img/croissant.jpg",alt:"Croissant and coffee in morning cafe light",
-  hero:["Slow coffee,","golden light,","no rush."],lede:"Croissants out of the oven, first espresso of the day, and Fatehabad Road still waking up.",
-  title:"Morning, golden and unhurried",body:"Croissants are still warm, the espresso machine is finding its rhythm, and the window tables catch the best light in Agra.",
-  picks:["Taj Spanish Iced Latte","Butter Croissant","Cappuccino"],table:"Window two-seater",wait:"Kitchen wait · about 8 min"},
- {key:"afternoon",from:13,to:17,label:"Afternoon",caption:"Afternoon · study light",img:"/img/study.jpg",alt:"Student studying by a cafe window in afternoon light",
-  hero:["Long afternoons,","cold coffee,","chapter four."],lede:"Plug points, patient Wi-Fi and drinks built to last through a study session or a slow lunch.",
-  title:"Afternoon, built for staying",body:"The lunch plates land, laptops open, and nobody hovers over your table. This is Brew & Bean at its most useful.",
-  picks:["Vietnamese Cold Brew","Pesto Pasta","Strawberry Matcha"],table:"Study plug-point",wait:"Kitchen wait · about 12 min"},
- {key:"evening",from:17,to:20.5,label:"Evening",caption:"Evening · date warmth",img:"/img/friends.jpg",alt:"Friends laughing over coffee in warm evening cafe light",
-  hero:["Golden hour,","two glasses,","one dessert."],lede:"The light turns amber, the signature comes out in pairs, and the corner tables fill first.",
-  title:"Evening, warm and a little romantic",body:"Come as the sun drops over Tajganj. Order the signature for both of you and split the cheesecake — or do not.",
-  picks:["Taj Spanish Iced Latte","Strawberry Matcha","Basque Cheesecake"],table:"Corner date table",wait:"Kitchen wait · about 15 min"},
- {key:"night",from:20.5,to:23.01,label:"Night",caption:"Night · espresso dark",img:"/img/hero-interior.jpg",alt:"Cafe interior glowing warmly at night",
-  hero:["After dark,","espresso,","low voices."],lede:"Dessert, decaf if you must, and the last slow hour before we close at eleven.",
-  title:"Night, espresso dark",body:"The room glows, the bakes case is down to the good slices, and every table sounds like a secret. Try dark mode — it suits this hour.",
-  picks:["Basque Cheesecake","Masala Chai","Dirty Matcha"],table:"Corner table, softer light",wait:"Kitchen wait · about 10 min"},
-];
-function moodForHour(h){return DAY_MOODS.find(m=>h>=m.from&&h<m.to)||(h<10?DAY_MOODS[0]:DAY_MOODS[3]);}
-function fmtHour(h){const hh=Math.floor(h),mm=h%1?30:0;const ap=hh>=12?"PM":"AM";const d=hh%12||12;return `${d}:${mm?"30":"00"} ${ap}`;}
-function setDayMood(hour,updateHero=true){
-  const m=moodForHour(hour); document.body.dataset.mood=m.key;
-  const slider=$("#daySlider"); if(slider) slider.value=hour;
-  $("#dayTime").textContent=fmtHour(hour);
-  $("#dayTitle").textContent=m.title; $("#dayBody").textContent=m.body;
-  $("#dayCaption").textContent=m.caption; $("#dayTable").textContent=m.table;
-  const img=$("#dayImg");
-  if(img && !img.src.endsWith(m.img)){img.style.opacity="0";setTimeout(()=>{img.src=m.img;img.alt=m.alt;img.onload=()=>img.style.opacity="1";setTimeout(()=>img.style.opacity="1",350);},180);}
-  $("#dayPicks").innerHTML=m.picks.map(name=>{const item=MENU.find(x=>x.item===name);
-    return `<li><span>${esc(name)}</span><b>${item?"₹"+item.price:""}</b></li>`;}).join("");
-  document.querySelectorAll("[data-day-hour]").forEach(b=>b.classList.toggle("active",moodForHour(Number(b.dataset.dayHour)).key===m.key));
-  const wait=$("#pulseWait"); if(wait) wait.textContent=m.wait+" (demo estimate)";
-  if(updateHero){
-    $("#heroTitle").innerHTML=`${esc(m.hero[0])}<br><em>${esc(m.hero[1])}</em><br>${esc(m.hero[2])}`;
-    $("#heroLede").textContent=m.lede;
-    $("#heroEyebrow").textContent=`Fatehabad Road · Tajganj, Agra · ${m.label}`;
-  }
-}
-$("#daySlider")?.addEventListener("input",e=>setDayMood(Number(e.target.value)));
-document.querySelectorAll("[data-day-hour]").forEach(b=>b.addEventListener("click",()=>setDayMood(Number(b.dataset.dayHour))));
-(function initDay(){
-  const now=new Date(); const h=now.getHours()+now.getMinutes()/60;
-  setDayMood(Math.min(23,Math.max(10,h)));
-  const open=h>=10&&h<23; const el=$("#pulseOpen");
-  if(el){el.innerHTML=`<span class="pulse-dot ${open?"":"closed"}"></span>${open?"Open now · closes 11 PM":"Closed · opens 10 AM"}`;}
+/* Hero mood line + open-now */
+(function initMood() {
+  const now = new Date(); const h = now.getHours() + now.getMinutes() / 60;
+  const moods = [
+    [10, 13, "Morning · window light and first bakes"],
+    [13, 17, "Afternoon · study light, plug points free"],
+    [17, 20.5, "Evening · golden hour, corner tables first"],
+    [20.5, 23, "Night · lamps on, low voices"],
+  ];
+  const mood = moods.find(([a, b]) => h >= a && h < b);
+  if (mood) $("#heroEyebrow").textContent = `Fatehabad Road · Tajganj, Agra — ${mood[2]}`;
+  const open = h >= 10 && h < 23;
+  $("#pulseOpen").textContent = open ? "Open now · closes 11 PM" : "Closed · opens 10 AM";
+  $("#openDot").classList.toggle("closed", !open);
 })();
 
-const RITUAL=[
- {img:"/img/barista.jpg",caption:"01 · The beans",alt:"Barista preparing coffee at Brew and Bean"},
- {img:"/img/iced-latte.jpg",caption:"02 · The pour",alt:"Espresso poured slow over milk and ice"},
- {img:"/img/cappuccino.jpg",caption:"03 · First sip",alt:"Finished coffee with latte art on a wooden table"},
+/* Ritual sticky photo */
+const RITUAL = [
+  { img: PX(312420), caption: "01 · The beans", alt: "Barista preparing coffee at Brew and Bean" },
+  { img: PX(302897), caption: "02 · The pour", alt: "Barista pouring steamed milk from a steel pitcher" },
+  { img: PX(9050557), caption: "03 · First sip", alt: "Ceramic cup of coffee with latte art on a saucer" },
 ];
-const ritualObserver=new IntersectionObserver(entries=>{
-  entries.forEach(e=>{if(!e.isIntersecting)return;const r=RITUAL[Number(e.target.dataset.ritual)];if(!r)return;
-    const img=$("#ritualImg"); if(img&&!img.src.endsWith(r.img)){img.style.opacity="0";setTimeout(()=>{img.src=r.img;img.alt=r.alt;img.onload=()=>img.style.opacity="1";setTimeout(()=>img.style.opacity="1",350);},160);}
-    $("#ritualCaption").textContent=r.caption;});
-},{threshold:.55});
-document.querySelectorAll(".ritual-step").forEach(el=>ritualObserver.observe(el));
+const ritualObserver = new IntersectionObserver((entries) => {
+  entries.forEach((e) => {
+    if (!e.isIntersecting) return;
+    const r = RITUAL[Number(e.target.dataset.ritual)]; if (!r) return;
+    const img = $("#ritualImg");
+    if (img && img.src !== r.img) {
+      img.style.opacity = "0";
+      setTimeout(() => { img.src = r.img; img.alt = r.alt; img.onload = () => img.style.opacity = "1"; setTimeout(() => img.style.opacity = "1", 400); }, 160);
+    }
+    $("#ritualCaption").textContent = r.caption;
+  });
+}, { threshold: 0.55 });
+document.querySelectorAll(".ritual-step").forEach((el) => ritualObserver.observe(el));
 
-document.querySelectorAll(".seat-card").forEach(card=>card.addEventListener("click",()=>{
-  document.querySelectorAll(".seat-card").forEach(x=>{x.classList.toggle("selected",x===card);x.setAttribute("aria-checked",String(x===card));});
-  const seat=card.dataset.seat;
-  $("#seatPreference").value=seat;
-  $("#seatNote").innerHTML=`Seat preference: <strong>${esc(seat)}</strong> — added to your reservation below.`;
-  toast(`${seat} selected`);
-}));
+/* Boot */
+const _shot = new URLSearchParams(location.search);
+if (_shot.has('shot')) { document.body.classList.add('shot');
+  const y = Number(_shot.get('y') || 0);
+  if (y) setTimeout(() => window.scrollTo(0, y), 350); }
+selectTable("W2", false);
+bindAddButtons();
+loadCafe().catch((e) => console.error(e));

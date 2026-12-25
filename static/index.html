@@ -3,52 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Brew &amp; Bean, Agra — Specialty Coffee, Bakes &amp; Slow Mornings</title>
-<meta name="description" content="Brew & Bean is a fictional demo specialty cafe on Fatehabad Road, Agra. Signature Taj Spanish Iced Latte, matcha, bakes, table reservations and offers.">
+<title>Brew &amp; Bean, Agra — Pick Your Table, Then Your Coffee</title>
+<meta name="description" content="Brew & Bean is a fictional demo specialty cafe on Fatehabad Road, Agra. Choose your table on the floor plan, reserve it, and meet the signature Taj Spanish Iced Latte.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://images.pexels.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script>
-/* Photo fallback: local copies are primary; if they are unavailable
-   (e.g. text-only deploys), swap to the same Pexels photos on their CDN.
-   Sources/credits: static/img/CREDITS.md */
-(function () {
-  var P = "https://images.pexels.com/photos/";
-  var Q = ".jpeg?auto=compress&cs=tinysrgb&w=1200";
-  var map = {
-    "hero-interior.jpg": P + "12389014/pexels-photo-12389014" + Q,
-    "iced-latte.jpg": P + "9454726/pexels-photo-9454726" + Q,
-    "croissant.jpg": P + "35135152/pexels-photo-35135152" + Q,
-    "friends.jpg": P + "12191303/pexels-photo-12191303" + Q,
-    "friends2.jpg": P + "4920888/pexels-photo-4920888" + Q,
-    "cappuccino.jpg": P + "2112749/pexels-photo-2112749" + Q,
-    "chai.jpg": P + "5947062/pexels-photo-5947062" + Q,
-    "sandwich.jpg": P + "31402793/pexels-photo-31402793" + Q,
-    "pasta.jpg": P + "19098019/pexels-photo-19098019.png?auto=compress&cs=tinysrgb&w=800",
-    "barista.jpg": P + "312420/pexels-photo-312420" + Q,
-    "matcha.jpg": P + "32713603/pexels-photo-32713603" + Q,
-    "brownie.jpg": P + "9778158/pexels-photo-9778158" + Q,
-    "study.jpg": P + "4442096/pexels-photo-4442096" + Q
-  };
-  window.__cafeflowPhotoFallback = map;
-  document.addEventListener("error", function (e) {
-    var t = e.target;
-    if (!t || t.tagName !== "IMG" || t.dataset.fbk) return;
-    var name = (t.getAttribute("src") || "").split("/").pop();
-    if (map[name]) { t.dataset.fbk = "1"; t.src = map[name]; }
-  }, true);
-})();
-</script>
 <script>
 (function(){try{var q=new URLSearchParams(location.search).get("theme");var t=(q==="dark"||q==="light")?q:localStorage.getItem("cafeflow-theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){}})();
 </script>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+
 <header class="topbar" id="topbar">
   <a class="brand" href="#top">Brew <span>&amp;</span> Bean</a>
   <nav aria-label="Main">
-    <a href="#signature">Signature</a>
+    <a href="#floor">Tables</a>
     <a href="#menu">Menu</a>
     <a href="#offers">Offers</a>
     <a href="#reserve">Reserve</a>
@@ -58,106 +29,160 @@
       <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.2 4.2l2.8 1.4-1.4 1.4L4.2 4.2Zm15.6 15.6-2.8-1.4 1.4-1.4 1.4 2.8Zm0-15.6-1.4 2.8L17 5.6l2.8-1.4ZM4.2 19.8l1.4-2.8L7 18.4l-2.8 1.4Z"/></svg>
     </button>
     <button id="listToggle" class="list-toggle" type="button" aria-label="Your list">Your list <span id="listCount">0</span></button>
-    <button id="ownerToggle" class="btn ghost small" type="button">Owner login</button>
+    <button id="ownerToggle" class="btn small owner-btn" type="button">Owner login</button>
   </nav>
 </header>
 
 <!-- ------------------------------------------------------------ HERO -->
 <section class="hero" id="top">
-  <div class="hero-copy reveal in">
-    <p class="eyebrow" id="heroEyebrow">Fatehabad Road · Tajganj, Agra</p>
-    <h1 id="heroTitle">Slow coffee,<br><em>golden light,</em><br>no rush.</h1>
-    <p class="lede" id="heroLede">A specialty cafe for study grinds, first dates and long catch-ups — built around our signature <strong>Taj Spanish Iced Latte</strong>.</p>
-    <div class="hero-cta">
-      <a class="btn" href="#reserve">Reserve a table</a>
-      <a class="btn ghost" href="#signature">Meet the signature</a>
-    </div>
-    <p class="hero-offer" id="heroOffer">Loading today's offer…</p>
-    <ul class="hero-meta">
-      <li>Open 10 AM – 11 PM</li>
-      <li>Free Wi-Fi</li>
-      <li>Fresh bakes daily</li>
-    </ul>
+  <div class="hero-photo" aria-hidden="true">
+    <img id="heroImg" src="https://images.pexels.com/photos/12389014/pexels-photo-12389014.jpeg?auto=compress&cs=tinysrgb&w=1920" alt="" fetchpriority="high">
   </div>
-  <div class="hero-media" aria-hidden="false">
-    <figure class="hero-main parallax" data-parallax="0.06">
-      <img id="heroMainImg" src="/img/hero-interior.jpg" alt="Sunlight falling across wooden tables inside a plant-filled cafe" fetchpriority="high">
-    </figure>
-    <figure class="hero-card parallax" data-parallax="-0.10">
-      <img id="heroCardImg" src="/img/iced-latte.jpg" alt="Espresso being poured over milk and ice for an iced latte">
-      <figcaption><span id="heroCardLabel">Our signature</span><span id="heroCardText">Taj Spanish Iced Latte · ₹320</span></figcaption>
-    </figure>
-    <figure class="hero-chip parallax" data-parallax="0.14">
-      <img src="/img/matcha.jpg" alt="Iced matcha latte in a tall glass beside a bamboo whisk">
-    </figure>
-  </div>
-</section>
-
-<div class="marquee" aria-hidden="true">
-  <div class="marquee-track">
-    <span>Spanish latte</span><i>·</i><span>Strawberry matcha</span><i>·</i><span>Basque cheesecake</span><i>·</i><span>Vietnamese cold brew</span><i>·</i><span>Butter croissants</span><i>·</i><span>Cold brew tonic</span><i>·</i>
-    <span>Spanish latte</span><i>·</i><span>Strawberry matcha</span><i>·</i><span>Basque cheesecake</span><i>·</i><span>Vietnamese cold brew</span><i>·</i><span>Butter croissants</span><i>·</i><span>Cold brew tonic</span><i>·</i>
-  </div>
-</div>
-
-
-<section class="pulse" aria-label="Cafe right now">
-  <div><span class="pulse-dot" aria-hidden="true"></span><strong id="pulseOpen">Checking hours…</strong><small>10 AM – 11 PM · Fatehabad Road</small></div>
-  <div><strong id="pulseOffer">Today's offer loading</strong><small>Set by the owner</small></div>
-  <div><strong id="pulseWait">Kitchen wait · demo estimate</strong><small>Based on time of day</small></div>
-  <div><strong id="pulseSlots">Reservation slots loading</strong><small>From live availability</small></div>
-</section>
-
-<section id="day" class="day-section">
-  <div class="section-head reveal">
-    <p class="eyebrow">01 · A day at Brew &amp; Bean</p>
-    <h2>One cafe,<br><em>four kinds of light.</em></h2>
-    <p class="muted">Drag through the day. The room, the order and the right table change with the hour.</p>
-  </div>
-  <div class="day-stage reveal">
-    <figure class="day-photo"><img id="dayImg" src="/img/croissant.jpg" alt="Morning coffee and croissant in cafe light"><figcaption id="dayCaption">Morning · first bakes</figcaption></figure>
-    <div class="day-copy">
-      <p class="day-time" id="dayTime">10:00 AM</p>
-      <h3 id="dayTitle">Morning, golden and unhurried</h3>
-      <p id="dayBody">Croissants are still warm, the espresso machine is finding its rhythm, and the window tables catch the best light in Agra.</p>
-      <ul class="day-picks" id="dayPicks"></ul>
-      <p class="day-table"><span>Best seat</span><strong id="dayTable">Window two-seater</strong></p>
-      <div class="day-slider-wrap">
-        <div class="day-labels"><span>10 AM</span><span>1 PM</span><span>5 PM</span><span>8 PM</span><span>11 PM</span></div>
-        <input id="daySlider" type="range" min="10" max="23" step="0.5" value="10" aria-label="Preview the cafe by time of day">
-        <div class="day-moods" role="group" aria-label="Time of day">
-          <button type="button" data-day-hour="10.5">Morning</button>
-          <button type="button" data-day-hour="14">Afternoon</button>
-          <button type="button" data-day-hour="18">Evening</button>
-          <button type="button" data-day-hour="21.5">Night</button>
-        </div>
+  <div class="hero-inner">
+    <div class="hero-copy">
+      <p class="eyebrow light" id="heroEyebrow">Fatehabad Road · Tajganj, Agra</p>
+      <h1>Pick your table.<br><em>Then</em> your coffee.</h1>
+      <p class="lede" id="heroLede">A specialty cafe where the seat is half the order — window light for mornings, a corner for two, plug points for chapter four. Choose yours on the floor plan, we will keep it.</p>
+      <div class="hero-cta">
+        <a class="btn butter" href="#floor">Choose your table</a>
+        <a class="btn outline-light" href="#menu">See the menu</a>
       </div>
     </div>
+    <aside class="hero-panel" aria-label="Cafe right now">
+      <p class="hero-panel-row"><span class="pulse-dot" id="openDot" aria-hidden="true"></span><strong id="pulseOpen">Checking hours…</strong></p>
+      <p class="hero-panel-row offer" id="heroOffer">Loading today's offer…</p>
+      <p class="hero-panel-row muted-light" id="pulseSlots">Reservation slots loading</p>
+      <p class="hero-panel-row muted-light">Open 10 AM – 11 PM · Free Wi-Fi · Fresh bakes daily</p>
+    </aside>
   </div>
+  <a class="scroll-cue" href="#floor" aria-label="Scroll to the floor plan"><span></span>Floor plan</a>
 </section>
 
 <main>
+  <!-- ------------------------------------------------------- FLOOR PLAN -->
+  <section id="floor" class="section floor-section">
+    <div class="section-head reveal">
+      <p class="eyebrow">01 · The room</p>
+      <h2>Every table has<br><em>a personality.</em></h2>
+      <p class="muted">Tap a table on the plan. Window two-seaters for golden light, corner tables for low voices, a study counter with plug points, one big round table for the whole group.</p>
+    </div>
+
+    <div class="floor-layout">
+      <div class="floor-wrap reveal">
+        <div class="floor-legend" aria-hidden="true">
+          <span><i class="swatch free"></i>Free to reserve</span>
+          <span><i class="swatch busy"></i>Likely taken today</span>
+          <span><i class="swatch picked"></i>Your pick</span>
+        </div>
+        <svg id="floorPlan" viewBox="0 0 820 600" role="group" aria-label="Interactive cafe floor plan. Choose a table.">
+          <!-- room -->
+          <rect class="room" x="30" y="46" width="760" height="524" rx="6"/>
+          <!-- window wall -->
+          <g class="windows" aria-hidden="true">
+            <rect x="30" y="46" width="760" height="14"/>
+            <path d="M150 46v14M270 46v14M390 46v14M510 46v14M630 46v14"/>
+          </g>
+          <text class="plan-label road" x="410" y="30" text-anchor="middle">FATEHABAD ROAD · WINDOWS</text>
+
+          <!-- plants -->
+          <g class="plant" aria-hidden="true">
+            <circle cx="72" cy="104" r="17"/><circle cx="748" cy="104" r="17"/>
+            <circle cx="72" cy="528" r="15"/><circle cx="470" cy="528" r="13"/>
+          </g>
+
+          <!-- study counter (left wall) -->
+          <g class="fixture" aria-hidden="true">
+            <rect x="46" y="196" width="34" height="252" rx="4"/>
+          </g>
+          <text class="plan-label vertical" x="63" y="322" text-anchor="middle" transform="rotate(-90 63 322)">STUDY COUNTER · PLUG POINTS</text>
+
+          <!-- bar counter (right) -->
+          <g class="fixture bar" aria-hidden="true">
+            <rect x="676" y="150" width="98" height="300" rx="6"/>
+            <rect x="692" y="172" width="66" height="52" rx="4" class="machine"/>
+          </g>
+          <text class="plan-label" x="725" y="268" text-anchor="middle">ESPRESSO</text>
+          <text class="plan-label" x="725" y="288" text-anchor="middle">BAR</text>
+          <text class="plan-label small-label" x="725" y="420" text-anchor="middle">BAKES CASE</text>
+
+          <!-- entrance -->
+          <g class="entrance" aria-hidden="true">
+            <path d="M560 570h150"/>
+            <path d="M560 570a150 150 0 0 1 106-106" class="swing"/>
+          </g>
+          <text class="plan-label" x="635" y="592" text-anchor="middle">ENTRANCE</text>
+
+          <!-- tables injected by JS -->
+          <g id="planTables"></g>
+        </svg>
+        <p class="floor-note" id="floorNote">Availability tint is a demo estimate from today's live reservation slots.</p>
+      </div>
+
+      <aside class="table-detail reveal" id="tableDetail" aria-live="polite"></aside>
+    </div>
+  </section>
+
+  <!-- --------------------------------------------------------- AMBIENCE -->
+  <section id="ambience" class="section ambience">
+    <div class="section-head reveal">
+      <p class="eyebrow">02 · The ambience</p>
+      <h2>You are not just<br><em>buying coffee.</em></h2>
+      <p class="muted">Window light in the morning, plants over cane chairs, the smell of espresso and warm croissants, low music under conversation. The room changes four times a day — pick your hour, we will pair the plate.</p>
+    </div>
+    <div class="mood-chapters">
+      <article class="mood reveal">
+        <figure><img src="https://images.pexels.com/photos/2983022/pexels-photo-2983022.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Bright plant-filled cafe interior with wooden tables in morning light" loading="lazy"><figcaption>10 AM · window light</figcaption></figure>
+        <div class="mood-copy"><p class="mood-time">10 AM</p><h3>Morning comes through the glass</h3>
+        <p>Sun on wooden tables, green leaves against the windows, first bakes out of the oven. The quietest, brightest hour in the room.</p>
+        <p class="pairing"><span>Pair it with</span>Butter Croissant + Cappuccino · ₹480</p></div>
+      </article>
+      <article class="mood flip reveal">
+        <figure><img src="https://images.pexels.com/photos/3766227/pexels-photo-3766227.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Student working on a laptop by a cafe window with coffee" loading="lazy"><figcaption>3 PM · study light</figcaption></figure>
+        <div class="mood-copy"><p class="mood-time">3 PM</p><h3>The study corner exhales</h3>
+        <p>Laptops open along the plug-point counter, nobody hovers, the playlist drops a notch. Built for chapter four and slow lunches.</p>
+        <p class="pairing"><span>Pair it with</span>Vietnamese Cold Brew + Pesto Pasta · ₹760</p></div>
+      </article>
+      <article class="mood reveal">
+        <figure><img src="https://images.pexels.com/photos/776538/pexels-photo-776538.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Warm pendant lamps glowing over a cafe bar in the evening" loading="lazy"><figcaption>7 PM · lamps on, low voices</figcaption></figure>
+        <div class="mood-copy"><p class="mood-time">7 PM</p><h3>Lamps on, voices down</h3>
+        <p>Daylight leaves Fatehabad Road and the pendant lamps take over. Corner tables fill first; dessert starts making sense.</p>
+        <p class="pairing"><span>Pair it with</span>Taj Spanish Iced Latte + Basque Cheesecake · ₹680</p></div>
+      </article>
+      <article class="mood flip reveal">
+        <figure><img src="https://images.pexels.com/photos/4920853/pexels-photo-4920853.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Friends laughing together around a cafe table with coffee" loading="lazy"><figcaption>Weekend · the big table</figcaption></figure>
+        <div class="mood-copy"><p class="mood-time">Weekend</p><h3>The group table gets loud, in a good way</h3>
+        <p>Round table, shared plates, matcha for one and cold brew tonic for another. Order in rounds; nobody has to agree on anything.</p>
+        <p class="pairing"><span>Pair it with</span>Dirty Matcha + Cold Brew Tonic + shared bakes</p></div>
+      </article>
+    </div>
+    <ul class="texture-strip reveal" aria-label="Textures of the cafe">
+      <li><strong>Wood &amp; cane</strong><span>tables and chairs that warm up in sunlight</span></li>
+      <li><strong>Ceramic, not paper</strong><span>heavy cups, proper saucers, real glasses</span></li>
+      <li><strong>Plants everywhere</strong><span>green between you and the road</span></li>
+      <li><strong>Low music</strong><span>under conversation, never over it</span></li>
+    </ul>
+  </section>
+
   <!-- -------------------------------------------------------- SIGNATURE -->
-  <section id="signature" class="section signature">
+  <section id="signature" class="signature">
     <div class="sig-media reveal">
-      <img src="/img/iced-latte.jpg" alt="Double espresso cascading into cold milk over ice" loading="lazy">
-      <span class="sig-badge">Our signature</span>
+      <img src="https://images.pexels.com/photos/9454726/pexels-photo-9454726.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Double espresso cascading into cold milk over ice" loading="lazy">
     </div>
     <div class="sig-copy reveal">
-      <p class="eyebrow">02 · The one people come back for</p>
+      <p class="eyebrow light">03 · The one people come back for</p>
       <h2>Taj Spanish<br>Iced Latte</h2>
       <p>Double espresso poured slow over condensed milk and silky cold milk, finished over clear ice. Sweet first, then the coffee lands. It is the drink most regulars order without looking at the menu.</p>
       <ul class="sig-notes">
         <li><strong>Double shot</strong> house espresso blend</li>
         <li><strong>Condensed milk</strong> for that Spanish sweetness</li>
-        <li><strong>Best with</strong> a butter croissant, morning light</li>
+        <li><strong>Best seat</strong> window table W2, before noon</li>
       </ul>
       <div class="sig-row">
         <span class="sig-price">₹320</span>
-        <a class="btn" href="#reserve">Reserve &amp; try it</a>
+        <button class="btn butter" type="button" data-add="Taj Spanish Iced Latte">Add to your list</button>
       </div>
       <div class="sig-second">
-        <img src="/img/brownie.jpg" alt="Burnt-top basque cheesecake with a molten centre" loading="lazy">
+        <img src="https://images.pexels.com/photos/9778158/pexels-photo-9778158.jpeg?auto=compress&cs=tinysrgb&w=600" alt="Burnt-top basque cheesecake with a molten centre" loading="lazy">
         <div>
           <h3>And for dessert — Basque Cheesecake</h3>
           <p>Burnt top, molten centre, barely sweet. Baked in small batches. <strong>₹360</strong></p>
@@ -166,110 +191,108 @@
     </div>
   </section>
 
-
   <!-- ----------------------------------------------------------- RITUAL -->
   <section id="ritual" class="section ritual">
     <div class="section-head reveal">
-      <p class="eyebrow">The ritual</p>
+      <p class="eyebrow">04 · The ritual</p>
       <h2>Beans, pour,<br><em>first sip.</em></h2>
     </div>
     <div class="ritual-grid">
+      <div class="ritual-steps">
+        <article class="ritual-step reveal" data-ritual="0"><span>01</span><div><h3>Beans, ground to order</h3><p>Small lots, rested after roasting, ground only when your order lands. Nothing sits stale in the hopper.</p></div></article>
+        <article class="ritual-step reveal" data-ritual="1"><span>02</span><div><h3>The pour, slow and exact</h3><p>Double espresso over condensed milk and cold milk — poured in a thin stream so the layers hold before they marry.</p></div></article>
+        <article class="ritual-step reveal" data-ritual="2"><span>03</span><div><h3>First sip, no phone</h3><p>Sweet first, coffee second, ice-cold all the way down. This is the part regulars plan their mornings around.</p></div></article>
+      </div>
       <figure class="ritual-media reveal">
-        <img id="ritualImg" src="/img/barista.jpg" alt="Barista preparing coffee at Brew and Bean" loading="lazy">
+        <img id="ritualImg" src="https://images.pexels.com/photos/312420/pexels-photo-312420.jpeg?auto=compress&cs=tinysrgb&w=1200" alt="Barista preparing coffee at Brew and Bean" loading="lazy">
         <figcaption id="ritualCaption">01 · The beans</figcaption>
       </figure>
-      <div class="ritual-steps">
-        <article class="ritual-step reveal" data-ritual="0"><span>01</span><h3>Beans, ground to order</h3><p>Small lots, rested after roasting, ground only when your order lands. Nothing sits stale in the hopper.</p></article>
-        <article class="ritual-step reveal" data-ritual="1"><span>02</span><h3>The pour, slow and exact</h3><p>Double espresso over condensed milk and cold milk — poured in a thin stream so the layers hold before they marry.</p></article>
-        <article class="ritual-step reveal" data-ritual="2"><span>03</span><h3>First sip, no phone</h3><p>Sweet first, coffee second, ice-cold all the way down. This is the part regulars plan their mornings around.</p></article>
-      </div>
     </div>
-  </section>
-
-  <!-- ------------------------------------------------------------ VIBE -->
-  <section id="vibe" class="section">
-    <div class="section-head reveal">
-      <p class="eyebrow">03 · Tell us the plan</p>
-      <h2>What's your vibe today?</h2>
-    </div>
-    <div class="vibe-tabs reveal" role="tablist" aria-label="Choose your vibe">
-      <button type="button" class="vibe-tab active" data-vibe="study" role="tab" aria-selected="true">Study grind</button>
-      <button type="button" class="vibe-tab" data-vibe="date" role="tab" aria-selected="false">Date</button>
-      <button type="button" class="vibe-tab" data-vibe="friends" role="tab" aria-selected="false">Catch-up with friends</button>
-      <button type="button" class="vibe-tab" data-vibe="quick" role="tab" aria-selected="false">Quick caffeine</button>
-    </div>
-    <div class="vibe-panel reveal" id="vibePanel" aria-live="polite"></div>
   </section>
 
   <!-- ------------------------------------------------------------ MENU -->
-  <section id="menu" class="section">
+  <section id="menu" class="section menu-section">
     <div class="section-head reveal">
-      <p class="eyebrow">04 · Brewed, baked, plated</p>
-      <h2>The menu</h2>
-      <p class="muted">Specialty coffee, matcha, small-batch bakes and an all-day kitchen. Everything below is made to order.</p>
+      <p class="eyebrow">05 · A tasting journey</p>
+      <h2>The menu, in chapters</h2>
+      <p class="muted">Drag sideways through the chapters — signature first, kitchen last. Tap + to save anything for your visit.</p>
     </div>
-    <div class="menu-tabs reveal" role="tablist" aria-label="Menu categories">
-      <button type="button" class="menu-tab active" data-filter="All">All</button>
+    <div class="menu-tabs reveal" role="tablist" aria-label="Menu chapters">
+      <button type="button" class="menu-tab active" data-filter="All">All chapters</button>
       <button type="button" class="menu-tab" data-filter="Signature">Signature</button>
       <button type="button" class="menu-tab" data-filter="Coffee">Coffee</button>
       <button type="button" class="menu-tab" data-filter="Cold &amp; Matcha">Cold &amp; Matcha</button>
       <button type="button" class="menu-tab" data-filter="Bakes &amp; Desserts">Bakes &amp; Desserts</button>
       <button type="button" class="menu-tab" data-filter="All-Day Kitchen">All-Day Kitchen</button>
     </div>
-    <div id="menuGrid" class="menu-grid"></div>
+    <div id="menuRail" class="menu-rail" aria-label="Menu chapters, scroll horizontally"></div>
+    <div class="rail-progress" aria-hidden="true"><span id="railProgress"></span></div>
   </section>
 
   <!-- --------------------------------------------------------- GALLERY -->
-  <section class="section gallery-section">
+  <section class="gallery-section">
     <div class="section-head reveal">
-      <p class="eyebrow">Inside Brew &amp; Bean</p>
+      <p class="eyebrow">06 · Inside Brew &amp; Bean</p>
       <h2>Mornings look like this</h2>
     </div>
-    <div class="gallery reveal" id="gallery">
-      <figure><img src="/img/barista.jpg" alt="Barista pouring steamed milk into latte art" loading="lazy"><figcaption>Every cup, poured by hand</figcaption></figure>
-      <figure><img src="/img/friends.jpg" alt="Friends laughing over coffee at a cafe counter" loading="lazy"><figcaption>The catch-up table</figcaption></figure>
-      <figure><img src="/img/croissant.jpg" alt="Golden butter croissant beside a cup of coffee" loading="lazy"><figcaption>Baked before you wake up</figcaption></figure>
-      <figure><img src="/img/study.jpg" alt="Student with a laptop and coffee by a cafe window" loading="lazy"><figcaption>Window seats for deep work</figcaption></figure>
-      <figure><img src="/img/friends2.jpg" alt="A group of friends sharing coffee around a round table" loading="lazy"><figcaption>Sundays, sorted</figcaption></figure>
-      <figure><img src="/img/chai.jpg" alt="Masala chai with cinnamon and star anise" loading="lazy"><figcaption>Chai, spiced properly</figcaption></figure>
+    <div class="filmstrip reveal" id="gallery">
+      <figure><img src="https://images.pexels.com/photos/312420/pexels-photo-312420.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Barista pouring steamed milk into latte art" loading="lazy"><figcaption>Every cup, poured by hand</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/12191303/pexels-photo-12191303.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Friends laughing over coffee at a cafe counter" loading="lazy"><figcaption>The catch-up table</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/35135152/pexels-photo-35135152.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Golden butter croissant beside a cup of coffee" loading="lazy"><figcaption>Baked before you wake up</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/4442096/pexels-photo-4442096.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Student with a laptop and coffee by a cafe window" loading="lazy"><figcaption>Window seats for deep work</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/4920888/pexels-photo-4920888.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="A group of friends sharing coffee around a round table" loading="lazy"><figcaption>Sundays, sorted</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/5947062/pexels-photo-5947062.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Masala chai with cinnamon and star anise" loading="lazy"><figcaption>Chai, spiced properly</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/2067638/pexels-photo-2067638.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Cafe interior with deep green walls and wooden furniture" loading="lazy"><figcaption>Deep green walls, framed art</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/15747026/pexels-photo-15747026.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Close-up of leaf latte art in a ceramic cup" loading="lazy"><figcaption>Latte art, up close</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/302897/pexels-photo-302897.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Barista pouring steamed milk from a steel pitcher" loading="lazy"><figcaption>The pour, mid-stream</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/2478351/pexels-photo-2478351.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Flat lay of latte art and a slice of cake on a cafe table" loading="lazy"><figcaption>Coffee and cake, from above</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/9050557/pexels-photo-9050557.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Ceramic cup of coffee with latte art on a saucer" loading="lazy"><figcaption>Ceramic, not paper</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/31228830/pexels-photo-31228830.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Barista working at a modern cafe counter" loading="lazy"><figcaption>Behind the bar</figcaption></figure>
+      <figure><img src="https://images.pexels.com/photos/32713603/pexels-photo-32713603.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Iced matcha latte beside a bamboo whisk" loading="lazy"><figcaption>Matcha, whisked to order</figcaption></figure>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------ SNAPS -->
+  <section id="snaps" class="section snaps">
+    <div class="section-head reveal">
+      <p class="eyebrow">07 · Best snaps in the cafe</p>
+      <h2>Come for the light.<br><em>Stay for the coffee.</em></h2>
+      <p class="muted">Six corners our regulars photograph most — marked with a camera dot on the <a href="#floor">floor plan</a>. Each one lists its best light and the order that completes the frame. Tag <a href="https://instagram.com/brewbean.agra" target="_blank" rel="noopener">@brewbean.agra</a> and we repost our favourites.</p>
+    </div>
+    <div class="snap-grid reveal">
+      <article class="snap tall"><img src="https://images.pexels.com/photos/26558166/pexels-photo-26558166.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Latte art cup in dappled sunlight and shadow on wood" loading="lazy">
+        <div class="snap-copy"><h3>The window shadow</h3><p>Table W2 · 10 AM – 12 PM light</p><span>Order: Taj Spanish Iced Latte + Butter Croissant</span></div></article>
+      <article class="snap"><img src="https://images.pexels.com/photos/14430999/pexels-photo-14430999.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Matcha latte with latte art in a ceramic cup" loading="lazy">
+        <div class="snap-copy"><h3>The plant corner</h3><p>Corner C1 · soft light all day</p><span>Order: Strawberry Matcha</span></div></article>
+      <article class="snap"><img src="https://images.pexels.com/photos/15747026/pexels-photo-15747026.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Leaf latte art close-up in a ceramic cup" loading="lazy">
+        <div class="snap-copy"><h3>Latte art, close</h3><p>Bar seats B1–B3 · watch it poured</p><span>Order: Cappuccino, ceramic only</span></div></article>
+      <article class="snap"><img src="https://images.pexels.com/photos/776538/pexels-photo-776538.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Pendant lamps glowing warmly over the cafe bar at evening" loading="lazy">
+        <div class="snap-copy"><h3>Evening lamps</h3><p>Corner C2 · after 7 PM</p><span>Order: Basque Cheesecake + Spanish Latte</span></div></article>
+      <article class="snap tall"><img src="https://images.pexels.com/photos/2478351/pexels-photo-2478351.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Flat lay of latte art and cake slice on a cafe table" loading="lazy">
+        <div class="snap-copy"><h3>The flat-lay table</h3><p>Group table G1 · overhead, noon</p><span>Order: cake slice + latte, shot from above</span></div></article>
+      <article class="snap"><img src="https://images.pexels.com/photos/8472178/pexels-photo-8472178.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="Two matcha lattes on a light wood cafe table from above" loading="lazy">
+        <div class="snap-copy"><h3>Matcha for two</h3><p>Window W1 · golden hour</p><span>Order: Dirty Matcha + Strawberry Matcha</span></div></article>
     </div>
   </section>
 
   <!-- ---------------------------------------------------------- OFFERS -->
-  <section id="offers" class="section">
-    <div class="section-head reveal">
-      <p class="eyebrow">From the owner, to you</p>
-      <h2>Today's offers</h2>
+  <section id="offers" class="offers-band">
+    <div class="offers-inner reveal">
+      <p class="eyebrow light">08 · From the owner, to you</p>
+      <div id="offersGrid"></div>
     </div>
-    <div id="offersGrid" class="grid reveal"></div>
-  </section>
-
-
-  <!-- ------------------------------------------------------------ SEATS -->
-  <section id="seats" class="section">
-    <div class="section-head reveal">
-      <p class="eyebrow">05 · Choose your corner</p>
-      <h2>Where will you sit?</h2>
-      <p class="muted">Pick a seat type and we will carry the preference into your reservation.</p>
-    </div>
-    <div class="seat-grid reveal" role="radiogroup" aria-label="Seat preference">
-      <button type="button" class="seat-card selected" data-seat="Window light" role="radio" aria-checked="true"><img src="/img/study.jpg" alt="Window seat with laptop and coffee" loading="lazy"><strong>Window light</strong><span>For reading, writing and watching Fatehabad Road go by.</span></button>
-      <button type="button" class="seat-card" data-seat="Corner date" role="radio" aria-checked="false"><img src="/img/friends.jpg" alt="Two people talking over coffee" loading="lazy"><strong>Corner date</strong><span>Softer light, lower voices, dessert within reach.</span></button>
-      <button type="button" class="seat-card" data-seat="Study plug-point" role="radio" aria-checked="false"><img src="/img/hero-interior.jpg" alt="Cafe tables with chairs and plants" loading="lazy"><strong>Study plug-point</strong><span>Wi-Fi, charging and permission to stay for chapter four.</span></button>
-      <button type="button" class="seat-card" data-seat="Group table" role="radio" aria-checked="false"><img src="/img/friends2.jpg" alt="Friends around a group cafe table" loading="lazy"><strong>Group table</strong><span>Round table, shared plates, order in rounds.</span></button>
-    </div>
-    <p class="seat-note" id="seatNote">Seat preference: <strong>Window light</strong> — added to your reservation below.</p>
   </section>
 
   <!-- --------------------------------------------------------- RESERVE -->
   <section id="reserve" class="section two-col">
     <div class="reveal">
-      <p class="eyebrow">Save your corner</p>
+      <p class="eyebrow">09 · Save your corner</p>
       <h2>Reserve a table</h2>
-      <p class="muted">Pick a date and time. If a slot is full, we'll tell you instantly — no double bookings, no waiting at the door. Tap a slot below to select it.</p>
+      <p class="muted">Pick a table on the <a href="#floor">floor plan</a>, then a date and time. If a slot is full, we tell you instantly — no double bookings, no waiting at the door.</p>
+      <p class="selected-table" id="selectedTableSummary">Your table: <strong>Window table W2</strong> — change it on the floor plan.</p>
       <div id="availability" class="availability"></div>
       <figure class="side-photo">
-        <img src="/img/friends2.jpg" alt="Friends gathered around a cafe table with coffee" loading="lazy">
+        <img src="https://images.pexels.com/photos/4920888/pexels-photo-4920888.jpeg?auto=compress&cs=tinysrgb&w=1200" alt="Friends gathered around a cafe table with coffee" loading="lazy">
       </figure>
     </div>
     <form id="reserveForm" class="card reveal">
@@ -279,82 +302,70 @@
         <label>Date <input name="date" type="date" required></label>
         <label>Time <select name="time" id="timeSelect" required></select></label>
       </div>
-      <label>Seat preference <input name="seat_preference" id="seatPreference" value="Window light" readonly></label>
+      <label>Your table <input name="seat_preference" id="seatPreference" value="Window table W2" readonly></label>
       <label>Guests <input name="party_size" type="number" min="1" max="20" value="2" required></label>
       <button class="btn wide" type="submit">Confirm reservation</button>
       <p class="form-msg" id="reserveMsg"></p>
     </form>
   </section>
 
-  <!-- ---------------------------------------------------------- REDEEM -->
-  <section class="section two-col">
+  <!-- ---------------------------------------------------- REDEEM/FEEDBACK -->
+  <section class="section split-forms">
     <div class="reveal">
       <p class="eyebrow">Got a code?</p>
-      <h2>Redeem a coupon</h2>
-      <p class="muted">Coupon codes are created by the cafe owner. Private offers only work for eligible customers — that's what keeps them special.</p>
+      <h2 class="h2-small">Redeem a coupon</h2>
+      <p class="muted">Coupon codes are created by the cafe owner. Private offers only work for eligible customers — that is what keeps them special.</p>
+      <form id="redeemForm" class="card">
+        <label>Coupon code <input name="coupon_code" required placeholder="e.g. WEEKEND20" style="text-transform:uppercase"></label>
+        <label>Phone <input name="phone" required placeholder="Your phone" inputmode="tel"></label>
+        <button class="btn wide" type="submit">Redeem</button>
+        <p class="form-msg" id="redeemMsg"></p>
+      </form>
     </div>
-    <form id="redeemForm" class="card reveal">
-      <label>Coupon code <input name="coupon_code" required placeholder="e.g. WEEKEND20" style="text-transform:uppercase"></label>
-      <label>Phone <input name="phone" required placeholder="Your phone" inputmode="tel"></label>
-      <button class="btn wide" type="submit">Redeem</button>
-      <p class="form-msg" id="redeemMsg"></p>
-    </form>
-  </section>
-
-  <!-- -------------------------------------------------------- FEEDBACK -->
-  <section id="feedback" class="section two-col">
     <div class="reveal">
       <p class="eyebrow">Straight to the owner</p>
-      <h2>How was your visit?</h2>
+      <h2 class="h2-small">How was your visit?</h2>
       <p class="muted">Loved the Spanish latte? Croissant not flaky enough? Your feedback lands directly on the owner's dashboard.</p>
-      <figure class="side-photo">
-        <img src="/img/cappuccino.jpg" alt="Cappuccino with leaf latte art on a wooden table" loading="lazy">
-      </figure>
-    </div>
-    <form id="feedbackForm" class="card reveal">
-      <label>Name <input name="name" placeholder="Your name" autocomplete="name"></label>
-      <label>Phone <input name="phone" placeholder="98XXXXXXXX" inputmode="tel"></label>
-      <div class="rating-field">
-        <span class="rating-label" id="ratingLabel">Your rating</span>
-        <div class="stars" role="radiogroup" aria-labelledby="ratingLabel">
-          <button type="button" class="star" data-value="1" aria-label="1 star">★</button>
-          <button type="button" class="star" data-value="2" aria-label="2 stars">★</button>
-          <button type="button" class="star" data-value="3" aria-label="3 stars">★</button>
-          <button type="button" class="star" data-value="4" aria-label="4 stars">★</button>
-          <button type="button" class="star" data-value="5" aria-label="5 stars">★</button>
+      <form id="feedbackForm" class="card">
+        <label>Name <input name="name" placeholder="Your name" autocomplete="name"></label>
+        <label>Phone <input name="phone" placeholder="98XXXXXXXX" inputmode="tel"></label>
+        <div class="rating-field">
+          <span class="rating-label" id="ratingLabel">Your rating</span>
+          <div class="stars" role="radiogroup" aria-labelledby="ratingLabel">
+            <button type="button" class="star" data-value="1" aria-label="1 star">★</button>
+            <button type="button" class="star" data-value="2" aria-label="2 stars">★</button>
+            <button type="button" class="star" data-value="3" aria-label="3 stars">★</button>
+            <button type="button" class="star" data-value="4" aria-label="4 stars">★</button>
+            <button type="button" class="star" data-value="5" aria-label="5 stars">★</button>
+          </div>
+          <input type="hidden" name="rating" id="ratingInput" value="5">
         </div>
-        <input type="hidden" name="rating" id="ratingInput" value="5">
-      </div>
-      <label>Comment <textarea name="comment" rows="3" placeholder="Tell us more"></textarea></label>
-      <button class="btn wide" type="submit">Send feedback</button>
-      <p class="form-msg" id="feedbackMsg"></p>
-    </form>
+        <label>Comment <textarea name="comment" rows="3" placeholder="Tell us more"></textarea></label>
+        <button class="btn wide" type="submit">Send feedback</button>
+        <p class="form-msg" id="feedbackMsg"></p>
+      </form>
+    </div>
   </section>
-
 
   <!-- --------------------------------------------------------- CONTACT -->
   <section id="contact" class="section contact">
     <div class="section-head reveal">
-      <p class="eyebrow">06 · Find us</p>
+      <p class="eyebrow">10 · Find us</p>
       <h2>Come say hello.</h2>
       <p class="muted">Fatehabad Road, Tajganj — five minutes from the Taj Mahal east gate. Walk in, or reserve and we will keep your corner.</p>
     </div>
-    <div class="contact-grid reveal">
-      <a class="contact-card" href="https://instagram.com/brewbean.agra" target="_blank" rel="noopener">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1" class="fill"/></svg>
-        <span>Instagram</span><strong>@brewbean.agra</strong><small>Daily bakes, new drinks, golden-hour tables</small>
+    <div class="contact-list reveal">
+      <a class="contact-row" href="https://instagram.com/brewbean.agra" target="_blank" rel="noopener">
+        <span class="contact-kind">Instagram</span><strong>@brewbean.agra</strong><small>Daily bakes, new drinks, golden-hour tables</small><span class="contact-arrow" aria-hidden="true">→</span>
       </a>
-      <a class="contact-card" href="https://www.google.com/maps/search/?api=1&query=Fatehabad+Road+Tajganj+Agra" target="_blank" rel="noopener">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-5.5 7-11a7 7 0 1 0-14 0c0 5.5 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>
-        <span>Location</span><strong>Fatehabad Road, Tajganj, Agra</strong><small>Open in Google Maps</small>
+      <a class="contact-row" href="https://www.google.com/maps/search/?api=1&query=Fatehabad+Road+Tajganj+Agra" target="_blank" rel="noopener">
+        <span class="contact-kind">Location</span><strong>Fatehabad Road, Tajganj, Agra</strong><small>Open in Google Maps</small><span class="contact-arrow" aria-hidden="true">→</span>
       </a>
-      <a class="contact-card" href="mailto:hello@brewbean.in">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg>
-        <span>Email</span><strong>hello@brewbean.in</strong><small>Parties, bulk bakes and feedback</small>
+      <a class="contact-row" href="mailto:hello@brewbean.in">
+        <span class="contact-kind">Email</span><strong>hello@brewbean.in</strong><small>Parties, bulk bakes and feedback</small><span class="contact-arrow" aria-hidden="true">→</span>
       </a>
-      <a class="contact-card" href="tel:+919876543210">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>
-        <span>Call / WhatsApp</span><strong>+91 98765 43210</strong><small>Open 10 AM – 11 PM, all days</small>
+      <a class="contact-row" href="tel:+919876543210">
+        <span class="contact-kind">Call / WhatsApp</span><strong>+91 98765 43210</strong><small>Open 10 AM – 11 PM, all days</small><span class="contact-arrow" aria-hidden="true">→</span>
       </a>
     </div>
   </section>
@@ -441,7 +452,7 @@
     </div>
     <div>
       <p><strong>Visit</strong></p>
-      <p><a href="#day">A day here</a> · <a href="#menu">Menu</a> · <a href="#signature">Signature</a> · <a href="#reserve">Reserve</a> · <a href="#contact">Contact</a></p>
+      <p><a href="#floor">Floor plan</a> · <a href="#menu">Menu</a> · <a href="#signature">Signature</a> · <a href="#reserve">Reserve</a> · <a href="#contact">Contact</a></p>
       <p><a href="https://www.google.com/maps/search/?api=1&query=Fatehabad+Road+Tajganj+Agra" target="_blank" rel="noopener">Get directions</a></p>
     </div>
     <div>

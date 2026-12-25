@@ -21,3 +21,29 @@ source page before commercial use for a real client.
 | matcha.jpg | Gallery / vibe | https://best-matcha.com/blog/ | https://best-matcha.com/wp-content/uploads/2025/10/pexels-photo-32713603-scaled.jpeg |
 | brownie.jpg | Brownie with Ice Cream | https://theme6.pixelriver.de/blog/ | https://theme6.pixelriver.de/wp-content/uploads/2022/06/pexels-cacijane-kendall-9778158-768x1011.jpg |
 | study.jpg | Vibe: study grind | https://www.compradiccion.com/moda-mujer/aprovecha-rebajas-venca-70-descuento-gran-seleccion-abrigos-chaquetas | https://i.blogs.es/dd7639/pexels-antoni-shkraba-4442096/1366_2000.webp |
+
+## Ambience / snaps additions (26 Dec 2026 redesign)
+
+All served primary from Pexels CDN (`images.pexels.com/photos/<id>/...`),
+each URL curl-verified HTTP 200 image/jpeg on 26 Dec 2026. Local copies are
+NOT deployed; CDN is the source of truth. Verify licence on the Pexels photo
+page before commercial client use.
+
+| Pexels ID | Used for |
+|---|---|
+| 776538 | Evening pendant lamps (ambience 7 PM, corner C2, snaps) |
+| 2983022 | Bright plant-filled interior, morning window light |
+| 3766227 | Study by cafe window (ambience 3 PM, seat S1) |
+| 1851464 | Laptop cafe table (seat S2) |
+| 6612807 | Calm laptop corner (seat S3) |
+| 4920853 | Friends laughing at cafe table (group table G1, weekend mood) |
+| 2067638 | Deep-green-wall interior (gallery) |
+| 15747026 | Leaf latte art close-up (bar seat B1, snaps, gallery) |
+| 302903 | Rosetta latte art (menu Coffee chapter) |
+| 302897 | Barista pouring steamed milk (ritual, bar seat B2, gallery) |
+| 2478351 | Coffee + cake flat lay (snaps, bar seat B3, gallery) |
+| 9050557 | Ceramic cup still life (ritual first sip, gallery) |
+| 31228830 | Barista at cafe counter (gallery) |
+| 26558166 | Latte cup in dappled sunlight/shadow (window W2, snaps) |
+| 14430999 | Matcha latte art ceramic cup (corner C1, snaps) |
+| 8472178 | Two matcha lattes top-down (window W1, snaps) |
