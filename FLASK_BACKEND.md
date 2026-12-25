@@ -1,6 +1,6 @@
 # CafeFlow AI — Flask Backend: Deep Analysis & Architecture
 
-Status: B1 (Flask migration) + B2 (QR order engine APIs) implemented Dec 2026.
+Status: B1 (Flask migration) + B2 (QR order engine APIs) + B3 (QR/kitchen/counter frontend) implemented Dec 2026.
 Companion docs: `BACKEND_DESIGN.md` (product/system design), `FLOW_DIAGRAMS.md`
 (user flows, USP, deposit policy, theme packs). This file is the *engineering*
 record: why Flask, why this shape, what each file does, and how to explain it.
@@ -298,9 +298,25 @@ G1, B1–B3 + secret token), `table_sessions`, `orders`, `order_items`
   behaviour preserved, tests green.
 - **B2 ✅ Order engine APIs** — tables/sessions/orders/kitchen/counter,
   idempotency, wait engine, mock payments.
-- **B3 QR + kitchen frontend** — `/order` page (scan → menu → cart → pay
-  choice → live status polling), `/kitchen` KDS screen, owner tables map +
-  orders panel, Mehmaan Memory greeting + usual-order reorder.
+- **B3 ✅ QR + kitchen frontend** — `/order` (QR/demo-picker → session with
+  welcome-back + usual item → menu/cart/notes/coupon/GST → mock-online or
+  cash → live status + waiting range + silent service buttons), `/kitchen`
+  KDS (beep, age/delay, payment badges, service strip), `/counter` (cash
+  pending, mark received, today's cash, receipt), owner orders panel +
+  printable QR sheet (vendored MIT qrcodejs) + suspicious panel. New APIs:
+  `GET /api/order/demo-tables` (DEMO_MODE-gated, 404 when off),
+  `POST /api/order/service-request`, `GET /api/kitchen/service-requests`,
+  `POST /api/kitchen/service-requests/<id>/resolve`,
+  `GET /api/counter/orders`; order-menu images are Pexels CDN URLs.
+  48 tests pass.
+  Customer auth added same pass: phone + 6-digit code (`customer_auth.py`,
+  salted-hash at rest, 5-min expiry, 5 attempts, rate limits, mock WhatsApp
+  log, `demo_code` only when DEMO_MODE), signed session keys separate from
+  owner, reservations require verified phone (401 `auth_required`) and
+  confirm immediately, my-reservations/cancel isolation, my-orders by
+  phone, consent toggle. Cafe timezone Asia/Kolkata everywhere
+  (`core.today()/cafe_now()`) — Render runs UTC, which previously let a
+  past IST date book at 3 AM IST. 57 tests pass.
 - **B4 Staff roles + real payments** — `staff_users` with hashed passwords,
   role decorator, Razorpay test mode + webhook signature verification,
   cashier screen, receipts, audit log.

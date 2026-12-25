@@ -111,7 +111,7 @@ class CafeFlowTests(unittest.TestCase):
     # ------------------------------------------------------- inactive segment
     def test_inactive_segmentation(self):
         seg = core.inactive_customers(self.conn, 45, limit=1000)
-        cutoff = (date.today() - timedelta(days=45)).isoformat()
+        cutoff = (core.today() - timedelta(days=45)).isoformat()  # cafe time IST
         expected = self.conn.execute(
             """SELECT COUNT(*) n FROM customers WHERE consent_marketing=1
                AND visit_count > 0 AND last_visit IS NOT NULL AND last_visit <= ?""", (cutoff,)).fetchone()["n"]

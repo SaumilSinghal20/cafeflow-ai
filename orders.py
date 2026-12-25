@@ -113,6 +113,16 @@ CREATE TABLE IF NOT EXISTS payments (
     created_at TEXT NOT NULL,
     paid_at TEXT
 );
+CREATE TABLE IF NOT EXISTS service_requests (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES table_sessions(id),
+    table_id INTEGER NOT NULL REFERENCES cafe_tables(id),
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_service_open ON service_requests(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, placed_at);
 CREATE INDEX IF NOT EXISTS idx_orders_session ON orders(session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_table ON table_sessions(table_id, status);
@@ -132,7 +142,7 @@ class OrderNotFoundError(OrderError):
 
 
 def _now():
-    return datetime.now().isoformat(timespec="seconds")
+    return core.cafe_now().replace(tzinfo=None).isoformat(timespec="seconds")
 
 
 def ensure_order_schema(conn):
@@ -159,20 +169,64 @@ def ensure_order_schema(conn):
     conn.commit()
 
 
+# Menu photos: Pexels CDN is primary (local /img copies are not deployed to
+# Render and would 404). Same verified URLs as static/app.js PHOTOS map.
+def _px(photo_id, w=800):
+    return (f"https://images.pexels.com/photos/{photo_id}/"
+            f"pexels-photo-{photo_id}.jpeg?auto=compress&cs=tinysrgb&w={w}")
+
+
+PHOTO_CDN = {
+    "iced-latte.jpg": _px(9454726), "croissant.jpg": _px(35135152),
+    "cappuccino.jpg": _px(2112749), "barista.jpg": _px(312420),
+    "chai.jpg": _px(5947062), "matcha.jpg": _px(32713603),
+    "brownie.jpg": _px(9778158), "sandwich.jpg": _px(31402793),
+    "pasta.jpg": "https://images.pexels.com/photos/19098019/"
+                 "pexels-photo-19098019.png?auto=compress&cs=tinysrgb&w=800",
+}
+
+
+def photo_cdn_url(img):
+    if not img:
+        return None
+    if img.startswith("http"):
+        return img
+    return PHOTO_CDN.get(img.rsplit("/", 1)[-1], img)
+
+
 # --------------------------------------------------------------------- menu
+CATEGORY_ORDER = ["Signature", "Coffee", "Cold & Matcha",
+                  "Bakes & Desserts", "All-Day Kitchen"]
+
+
 def order_menu(conn):
     rows = conn.execute(
-        "SELECT * FROM menu_items WHERE available = 1 ORDER BY category, id"
-    ).fetchall()
+        "SELECT * FROM menu_items WHERE available = 1 ORDER BY id").fetchall()
+    rows = sorted(rows, key=lambda r: (
+        CATEGORY_ORDER.index(r["category"])
+        if r["category"] in CATEGORY_ORDER else len(CATEGORY_ORDER), r["id"]))
     items = []
     for r in rows:
         d = dict(r)
         d["price_rupees"] = d["price_paise"] / 100
         d["veg"] = bool(d["veg"])
         d["available"] = bool(d["available"])
+        d["img"] = photo_cdn_url(d["img"])
         items.append(d)
     return {"items": items, "gst_rate": GST_RATE_DEFAULT,
             "note": "Prices exclude GST; GST added at checkout."}
+
+
+def demo_tables(conn):
+    """Demo-only: table list WITH tokens so the /order demo picker can open a
+    session without a printed QR. Gated by DEMO_MODE in the blueprint."""
+    zone_rank = {"window": 0, "plant corner": 1, "lamp corner": 2,
+                 "study counter": 3, "group table": 4, "bar": 5}
+    tables = sorted(list_tables(conn, include_tokens=True),
+                    key=lambda t: (zone_rank.get(t["zone"], 9), t["label"]))
+    return {"demo": True,
+            "note": "Demo mode — in the cafe this comes from scanning the table QR.",
+            "tables": tables}
 
 
 def list_tables(conn, include_tokens=False):
@@ -538,7 +592,7 @@ def transition_order(conn, order_id, action):
                SET last_visit = ?, visit_count = visit_count + 1,
                    total_spend = total_spend + ?
                WHERE id = ?""",
-            (date.today().isoformat(), round(order["total_paise"] / 100),
+            (core.today().isoformat(), round(order["total_paise"] / 100),
              order["customer_id"]),
         )
     conn.commit()
@@ -569,7 +623,7 @@ def mark_cash_paid(conn, order_id, marked_by="counter"):
 
 # -------------------------------------------------------------------- owner
 def owner_orders_summary(conn):
-    today = date.today().isoformat()
+    today = core.today().isoformat()
     rows = conn.execute(
         "SELECT status, COUNT(*) AS n FROM orders WHERE date(placed_at) = ? "
         "GROUP BY status", (today,),
@@ -596,4 +650,99 @@ def owner_orders_summary(conn):
         "pending_cash_rupees": pending / 100,
         "recent_orders": [_order_dict(conn, r) for r in recent],
         "note": "Mock payments only — no real money moved.",
+    }
+
+
+# ----------------------------------------------------------- service requests
+SERVICE_KINDS = {
+    "water": "Water please",
+    "waiter": "Call waiter",
+    "clean": "Clean the table",
+    "bill": "Bring the bill",
+}
+
+
+def create_service_request(conn, session_id, kind):
+    """Silent service buttons from the order page (no shouting across cafe)."""
+    if kind not in SERVICE_KINDS:
+        raise OrderError("Unknown service request.")
+    session = conn.execute(
+        "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
+        (session_id,)).fetchone()
+    if not session:
+        raise OrderError("Session not found or closed. Please scan the table QR again.")
+    # One open request of each kind per session — button mashing is one call.
+    existing = conn.execute(
+        """SELECT * FROM service_requests
+           WHERE session_id = ? AND kind = ? AND status = 'open'""",
+        (session_id, kind)).fetchone()
+    if existing:
+        return _service_dict(conn, existing), False
+    cur = conn.execute(
+        """INSERT INTO service_requests (session_id, table_id, kind, created_at)
+           VALUES (?, ?, ?, ?)""",
+        (session_id, session["table_id"], kind, _now()))
+    conn.commit()
+    row = conn.execute("SELECT * FROM service_requests WHERE id = ?",
+                       (cur.lastrowid,)).fetchone()
+    return _service_dict(conn, row), True
+
+
+def _service_dict(conn, row):
+    table = conn.execute("SELECT label FROM cafe_tables WHERE id = ?",
+                         (row["table_id"],)).fetchone()
+    d = dict(row)
+    d["table_label"] = table["label"] if table else None
+    d["label"] = SERVICE_KINDS.get(row["kind"], row["kind"])
+    return d
+
+
+def list_service_requests(conn, only_open=True):
+    q = "SELECT * FROM service_requests"
+    if only_open:
+        q += " WHERE status = 'open'"
+    q += " ORDER BY created_at ASC, id ASC"
+    rows = conn.execute(q).fetchall()
+    return {"requests": [_service_dict(conn, r) for r in rows],
+            "count": len(rows)}
+
+
+def resolve_service_request(conn, request_id):
+    row = conn.execute("SELECT * FROM service_requests WHERE id = ?",
+                       (request_id,)).fetchone()
+    if not row:
+        raise OrderNotFoundError("Service request not found.")
+    if row["status"] != "open":
+        raise OrderConflictError("This request is already resolved.")
+    conn.execute(
+        "UPDATE service_requests SET status = 'done', resolved_at = ? WHERE id = ?",
+        (_now(), request_id))
+    conn.commit()
+    return _service_dict(conn, conn.execute(
+        "SELECT * FROM service_requests WHERE id = ?", (request_id,)).fetchone())
+
+
+# ------------------------------------------------------------------- counter
+def counter_orders(conn):
+    """Cashier view: cash-pending orders + today's cash collected total."""
+    today = core.today().isoformat()
+    pending = conn.execute(
+        """SELECT * FROM orders WHERE payment_status = 'pending'
+             AND status != 'cancelled' ORDER BY placed_at ASC, id ASC""").fetchall()
+    cash_today = conn.execute(
+        """SELECT COALESCE(SUM(amount_paise),0) AS s FROM payments
+           WHERE method = 'cash' AND status = 'paid' AND date(paid_at) = ?""",
+        (today,)).fetchone()["s"]
+    paid_recent = conn.execute(
+        """SELECT o.* FROM orders o JOIN payments p ON p.order_id = o.id
+           WHERE p.method = 'cash' AND p.status = 'paid'
+           ORDER BY p.paid_at DESC LIMIT 10""").fetchall()
+    return {
+        "date": today,
+        "cash_pending_orders": [_order_dict(conn, r) for r in pending],
+        "cash_pending_paise": sum(r["total_paise"] for r in pending),
+        "cash_collected_today_paise": cash_today,
+        "cash_collected_today_rupees": cash_today / 100,
+        "recent_cash_paid": [_order_dict(conn, r) for r in paid_recent],
+        "note": "Demo cash marking only — no real money moved.",
     }

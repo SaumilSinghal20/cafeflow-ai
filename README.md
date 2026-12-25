@@ -11,7 +11,7 @@ invents one).
 > WhatsApp sending is **mocked** (log rows only). There is no real client,
 > no real customers, no revenue, and no live messaging yet.
 
-## Run it (Flask backend, Phase B1/B2)
+## Run it (Flask backend, Phase B1/B2/B3)
 
 Live demo: https://cafeflow-ai.onrender.com (Render free tier; cold start
 ~50s after idle, synthetic DB reseeds on restart).
@@ -33,7 +33,7 @@ Owner demo login: **owner / cafeflow-demo** (local demo only; override with
 Run tests:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v   # 42 tests
+.venv/bin/python -m unittest discover -s tests -v   # 57 tests
 ```
 
 ## Stack (chosen for reliability + zero cost)
@@ -56,7 +56,20 @@ Run tests:
 - FAQ chat widget (rule-based answers: menu, timings, location, reservations,
   offers; human-handoff message)
 
-**QR order engine (APIs built, B2; ordering/kitchen pages next)**
+**QR ordering + kitchen + counter (built, B2 APIs + B3 pages)**
+- `/order` — table QR entry (`?table=W2&token=...`; labelled demo table
+  picker when no QR), name+phone session with welcome-back/usual-item,
+  menu with photos, cart + kitchen notes, owner-coupon field, GST bill,
+  pay online (mock, labelled) or pay at counter, live status polling with
+  waiting-time range, add-more-items, silent service buttons
+  (water/waiter/clean/bill)
+- `/kitchen` — KDS board (owner login in demo): big table numbers, oldest
+  first, age timers with delay highlight, payment badges, beep on new
+  order (mutable), Accept/Preparing/Ready/Served/Cancel, service strip
+- `/counter` — cash-pending orders, mark cash received, today's cash
+  total, print-friendly receipt
+- Owner dashboard: today's orders panel, printable table QR sheet
+  (vendored MIT QR library, no CDN), suspicious-reservations panel
 - 12 floor-plan tables with secret QR tokens, table sessions, customer
   recognition by phone (Mehmaan Memory seed: returning flag, usual item)
 - Order placement: server-computed totals in paise, GST, owner-coupon
@@ -64,7 +77,21 @@ Run tests:
   cash-at-counter (staff accept), waiting-time estimate range
 - Kitchen queue + state machine (placed→accepted→preparing→ready→served→
   closed, invalid transitions rejected), counter cash marking, owner
-  orders summary. Real Razorpay + QR/kitchen frontend not built yet.
+  orders summary. Real Razorpay, staff roles and WhatsApp not built yet;
+  online payment is a labelled mock.
+
+**Customer auth (phone code sign-in)**
+- Sign in with phone + 6-digit code (mock WhatsApp log in demo; code shown
+  labelled demo-only, never returned when `CAFEFLOW_DEMO_MODE=0`). Codes
+  hashed at rest, 5-min expiry, 5 attempts max, rate-limited, signed
+  HttpOnly session separate from owner login
+- Booking a table requires verified phone — the sign-in code replaces the
+  old hold-confirm step; account drawer shows my reservations (cancel own
+  only), my table orders, usual item, visits, offers-consent toggle
+- Guest QR ordering at the table stays frictionless; signed-in customers
+  get name/phone prefilled and order history linked by phone
+- All cafe dates/times are Asia/Kolkata regardless of server timezone
+  (past-date bookings rejected server-side)
 
 **Anti-prank reservations**
 - One active reservation per phone per day; free tier up to 6 guests

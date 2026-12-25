@@ -10,6 +10,9 @@ import hashlib
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+CAFE_TZ = ZoneInfo("Asia/Kolkata")  # cafe local time; server may run UTC (Render Oregon)
 
 SLOT_CAPACITY_COVERS = 40      # max guests per time slot
 SLOT_CAPACITY_TABLES = 12      # max reservations per time slot
@@ -153,11 +156,15 @@ def init_db(conn):
 
 
 def today():
-    return date.today()
+    return datetime.now(CAFE_TZ).date()
+
+
+def cafe_now():
+    return datetime.now(CAFE_TZ)
 
 
 def _now():
-    return datetime.now().isoformat(timespec="seconds")
+    return cafe_now().replace(tzinfo=None).isoformat(timespec="seconds")
 
 
 def _require_owner_coupon(coupon_code):
@@ -246,6 +253,8 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         raise ValueError("Date must be YYYY-MM-DD.")
     if d < today():
         raise ValueError("Reservation date cannot be in the past.")
+    if d == today() and res_time <= cafe_now().strftime("%H:%M"):
+        raise ValueError("That time has already passed today. Please pick a later slot.")
     party_size = int(party_size)
     if party_size < 1 or party_size > 20:
         raise ValueError("Party size must be between 1 and 20.")
@@ -304,7 +313,7 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
     hold_expires = None
     confirm_code = None
     if hold_minutes:
-        hold_expires = (datetime.now() + timedelta(minutes=hold_minutes)) \
+        hold_expires = (cafe_now().replace(tzinfo=None) + timedelta(minutes=hold_minutes)) \
             .isoformat(timespec="seconds")
         confirm_code = str(int(hashlib.sha256((seed + "confirm").encode())
                                .hexdigest()[:8], 16) % 900000 + 100000)

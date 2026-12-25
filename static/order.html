@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order at your table — Brew &amp; Bean, Agra</title>
+<meta name="description" content="Scan your table QR at Brew & Bean, order from your phone, watch it reach the kitchen. Demo cafe by CafeFlow AI.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://images.pexels.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+(function(){try{var q=new URLSearchParams(location.search).get("theme");var t=(q==="dark"||q==="light")?q:localStorage.getItem("cafeflow-theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/ops.css">
+</head>
+<body>
+
+<header class="ops-topbar">
+  <a class="brand" href="/">Brew <span>&amp;</span> Bean</a>
+  <nav class="ops-nav" aria-label="Order">
+    <a href="/" >Website</a>
+    <a href="/order" class="active">Order</a>
+    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 15.2A8.8 8.8 0 0 1 8.8 3.4a.7.7 0 0 0-.9-.9 10.2 10.2 0 1 0 13.6 13.6.7.7 0 0 0-.9-.9Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.2 4.2l2.8 1.4-1.4 1.4L4.2 4.2Zm15.6 15.6-2.8-1.4 1.4-1.4 1.4 2.8Zm0-15.6-1.4 2.8L17 5.6l2.8-1.4ZM4.2 19.8l1.4-2.8L7 18.4l-2.8 1.4Z"/></svg>
+    </button>
+  </nav>
+</header>
+
+<main class="ops-wrap narrow">
+  <div class="ops-head">
+    <p class="eyebrow">Table ordering</p>
+    <h1 id="pageTitle">Order from <em>your table.</em></h1>
+    <p class="muted" id="pageSub">No waving for the waiter. Pick, pay your way, watch the kitchen work.</p>
+  </div>
+
+  <!-- Step 1: table (QR or demo picker) + name/phone -->
+  <section id="stepSession">
+    <p class="demo-note hidden" id="demoNote"><strong>Demo mode.</strong>
+      In the cafe you would scan the QR code on your table — here, pick a table to try it.</p>
+    <div id="tablePicker" class="hidden">
+      <h3 style="margin-bottom:.8rem">Which table are you at?</h3>
+      <div class="table-grid" id="tableGrid" role="listbox" aria-label="Choose your table"></div>
+    </div>
+    <form id="sessionForm" class="card" style="margin-top:1.2rem">
+      <h3 id="sessionTitle">Your details</h3>
+      <p class="muted small" id="sessionHint">We use your phone only to remember your usual order and send offers you opt into.</p>
+      <label>Name <input name="name" autocomplete="name" required placeholder="e.g. Aarav"></label>
+      <label>Phone <input name="phone" autocomplete="tel" inputmode="tel" required placeholder="98765 43210"></label>
+      <label style="display:flex;gap:.6rem;align-items:flex-start;font-weight:500">
+        <input type="checkbox" name="consent" style="width:auto;margin-top:.25rem">
+        <span>Send me offers on WhatsApp when I have not visited in a while (optional)</span>
+      </label>
+      <button class="btn wide" type="submit" id="sessionBtn">See the menu</button>
+      <p class="form-msg" id="sessionMsg"></p>
+    </form>
+  </section>
+
+  <!-- Step 2: menu + cart -->
+  <section id="stepMenu" class="hidden">
+    <p class="demo-note" id="welcomeNote"></p>
+    <div id="usualBox"></div>
+    <div class="cat-tabs" id="catTabs" role="tablist" aria-label="Menu categories"></div>
+    <div id="menuList"></div>
+
+    <div class="bill" id="checkout" style="margin-top:1.6rem">
+      <h3>Your bill</h3>
+      <div id="billLines"><p class="muted">Add something from the menu first.</p></div>
+      <form id="couponForm" style="display:flex;gap:.6rem;margin:.8rem 0">
+        <input name="coupon" placeholder="Coupon code (from the owner)" aria-label="Coupon code"
+               style="flex:1;padding:.8rem 1rem;border:1px solid var(--line);border-radius:10px;background:var(--bone);color:var(--ink);font-family:var(--sans)">
+        <button class="btn ghost small" type="submit">Apply</button>
+      </form>
+      <p class="form-msg" id="couponMsg"></p>
+      <div class="pay-choices" role="radiogroup" aria-label="Payment method">
+        <button type="button" class="pay-choice selected" data-pay="online_mock" role="radio" aria-checked="true">
+          <strong>Pay online</strong>
+          <small>UPI / card — demo payment, no real money. Order fires straight to the kitchen.</small>
+        </button>
+        <button type="button" class="pay-choice" data-pay="cash_counter" role="radio" aria-checked="false">
+          <strong>Pay at counter</strong>
+          <small>Cash or card when you leave. Staff confirms your order first.</small>
+        </button>
+      </div>
+      <button class="btn wide" id="placeOrderBtn" type="button">Place order</button>
+      <p class="form-msg" id="orderMsg"></p>
+    </div>
+  </section>
+
+  <!-- Step 3: live status -->
+  <section id="stepStatus" class="hidden">
+    <p class="eyebrow" id="statusEyebrow">Order placed</p>
+    <p class="wait-big" id="waitBig"></p>
+    <p class="muted" id="statusText"></p>
+    <div class="status-steps" id="statusSteps"></div>
+    <div class="bill" id="statusBill"></div>
+
+    <h3 style="margin:1.8rem 0 .4rem">Need something?</h3>
+    <p class="muted small">Silent service — no shouting across the cafe.</p>
+    <div class="service-grid" id="serviceGrid">
+      <button type="button" class="service-btn" data-service="water">Water please</button>
+      <button type="button" class="service-btn" data-service="waiter">Call waiter</button>
+      <button type="button" class="service-btn" data-service="clean">Clean the table</button>
+      <button type="button" class="service-btn" data-service="bill">Bring the bill</button>
+    </div>
+    <p class="form-msg" id="serviceMsg"></p>
+    <button class="btn ghost wide" id="addMoreBtn" type="button">Add more items</button>
+  </section>
+</main>
+
+<div class="cart-bar hidden" id="cartBar">
+  <span><strong id="cartCount"></strong> <span id="cartTotal"></span></span>
+  <a class="btn butter small" href="#checkout">Review &amp; order</a>
+</div>
+
+<script src="/ops.js"></script>
+<script src="/order.js"></script>
+</body>
+</html>

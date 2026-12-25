@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen display — Brew &amp; Bean</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+(function(){try{var q=new URLSearchParams(location.search).get("theme");var t=(q==="dark"||q==="light")?q:localStorage.getItem("cafeflow-theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){}})();
+</script>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/ops.css">
+</head>
+<body>
+
+<header class="ops-topbar">
+  <a class="brand" href="/">Brew <span>&amp;</span> Bean</a>
+  <nav class="ops-nav" aria-label="Staff">
+    <a href="/kitchen" class="active">Kitchen</a>
+    <a href="/counter">Counter</a>
+    <a href="/">Website</a>
+    <button id="soundToggle" class="btn ghost small" type="button" aria-pressed="true">Sound on</button>
+    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 15.2A8.8 8.8 0 0 1 8.8 3.4a.7.7 0 0 0-.9-.9 10.2 10.2 0 1 0 13.6 13.6.7.7 0 0 0-.9-.9Z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.2 4.2l2.8 1.4-1.4 1.4L4.2 4.2Zm15.6 15.6-2.8-1.4 1.4-1.4 1.4 2.8Zm0-15.6-1.4 2.8L17 5.6l2.8-1.4ZM4.2 19.8l1.4-2.8L7 18.4l-2.8 1.4Z"/></svg>
+    </button>
+  </nav>
+</header>
+
+<main class="ops-wrap">
+  <div id="loginWrap" class="login-wrap hidden">
+    <div class="ops-head">
+      <p class="eyebrow">Staff only</p>
+      <h1>Kitchen <em>login.</em></h1>
+      <p class="muted">Demo uses the owner login for kitchen and counter. Separate staff roles come in the next phase.</p>
+    </div>
+    <form id="loginForm" class="card">
+      <label>Username <input name="username" value="owner" autocomplete="username"></label>
+      <label>Password <input name="password" type="password" value="cafeflow-demo" autocomplete="current-password"></label>
+      <button class="btn wide" type="submit">Open kitchen display</button>
+      <p class="form-msg" id="loginMsg"></p>
+    </form>
+  </div>
+
+  <div id="board" class="hidden">
+    <div class="ops-head" style="display:flex;justify-content:space-between;align-items:end;gap:1rem;flex-wrap:wrap">
+      <div>
+        <p class="eyebrow">Kitchen display</p>
+        <h1>Orders, <em>oldest first.</em></h1>
+      </div>
+      <p class="muted" id="queueMeta">Loading…</p>
+    </div>
+    <div class="service-strip" id="serviceStrip" aria-live="polite"></div>
+    <div class="kds-grid" id="kdsGrid"></div>
+    <p class="form-msg" id="kdsMsg"></p>
+  </div>
+</main>
+
+<script src="/ops.js"></script>
+<script src="/kitchen.js"></script>
+</body>
+</html>

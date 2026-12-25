@@ -37,7 +37,7 @@ def seed(db_path, customers=10000, force=False):
         return conn
 
     rng = random.Random(42)  # deterministic
-    today = date.today()
+    today = core.today()
 
     rows = []
     for i in range(customers):

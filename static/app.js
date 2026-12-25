@@ -239,7 +239,9 @@ async function loadCafe() {
   renderOffers(data.offers);
   $("#timeSelect").innerHTML = data.time_slots.map((t) => `<option>${t}</option>`).join("");
   const dateInput = document.querySelector('#reserveForm input[name="date"]');
-  dateInput.value = new Date().toISOString().slice(0, 10);
+  // Cafe time (IST), not UTC: at 3 AM IST the UTC date is still yesterday,
+  // which let people pick a past date. en-CA gives YYYY-MM-DD.
+  dateInput.value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   dateInput.min = dateInput.value;
   loadAvailability(dateInput.value);
   dateInput.addEventListener("change", () => loadAvailability(dateInput.value));
@@ -294,13 +296,13 @@ $("#reserveForm").addEventListener("submit", async (e) => {
   const seatPreference = f.seat_preference; delete f.seat_preference;
   f.party_size = Number(f.party_size);
   f.form_started_at = reserveFormRenderedAt;
+  if (!currentCustomer) {
+    msg($("#reserveMsg"), "Sign in with your phone first — it takes 20 seconds and confirms your booking.", false);
+    openAccount("reserve");
+    return;
+  }
   try {
-    let r = await post("/api/reservations", f);
-    if (r.status === "hold" && r.demo_confirm_code) {
-      // Demo: code would arrive by WhatsApp/SMS in production; here the
-      // demo API returns it (labelled) so confirmation stays frictionless.
-      r = await post(`/api/reservations/${r.id}/confirm`, { confirm_code: r.demo_confirm_code });
-    }
+    const r = await post("/api/reservations", f);
     toast("Table reserved — see you soon");
     msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}.`, true);
     loadAvailability(f.date);
@@ -375,6 +377,60 @@ async function loadDashboard() {
   $("#fbList").innerHTML = table(fb.feedback.slice(0, 10));
   const inactive = await api("/api/owner/inactive?days=45&limit=10");
   $("#inactiveList").innerHTML = `<p class="muted">${inactive.total} customers inactive 45+ days. Longest inactive:</p>` + table(inactive.customers);
+  loadOrdersPanel();
+  loadQrPanel();
+  loadSuspiciousPanel();
+}
+
+/* B3 owner panels: orders summary, printable table QRs, anti-prank watch */
+const inr = (paise) => "₹" + (paise / 100).toLocaleString("en-IN");
+async function loadOrdersPanel() {
+  try {
+    const o = await api("/api/owner/orders");
+    const byStatus = Object.entries(o.by_status || {})
+      .map(([s, n]) => `${n} ${s}`).join(" · ") || "no orders yet today";
+    $("#ordersSummary").innerHTML = `
+      <p><strong>${o.orders_today}</strong> orders today (${esc(byStatus)}) ·
+      paid <strong>${inr(o.paid_revenue_paise)}</strong> ·
+      cash pending <strong>${inr(o.pending_cash_paise)}</strong></p>
+      ${o.recent_orders.length ? table(o.recent_orders.slice(0, 8).map((r) => ({
+        order: "#" + r.id, table: r.table_label, status: r.status,
+        payment: r.payment_status, total: inr(r.total_paise),
+        items: r.items.map((i) => `${i.qty}× ${i.name}`).join(", "),
+      }))) : '<p class="muted">No table orders yet — try the <a href="/order">demo ordering</a>.</p>'}
+      <p class="muted small">${esc(o.note)}</p>`;
+  } catch (e) { $("#ordersSummary").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+async function loadQrPanel() {
+  try {
+    const { tables } = await api("/api/owner/tables");
+    $("#qrGrid").innerHTML = tables.map((t) => `
+      <figure class="qr-card">
+        <div class="qr-box" data-qr="${esc(location.origin + t.qr_path)}"></div>
+        <figcaption><strong>Table ${esc(t.label)}</strong><br>
+        <small>${esc(t.zone)} · seats ${t.seats}</small><br>
+        <small><a href="${esc(t.qr_path)}">open order page</a></small></figcaption>
+      </figure>`).join("");
+    document.querySelectorAll("[data-qr]").forEach((el) => {
+      if (window.QRCode) {
+        new QRCode(el, { text: el.dataset.qr, width: 132, height: 132,
+                         correctLevel: QRCode.CorrectLevel.M });
+      } else {
+        el.innerHTML = `<small>${esc(el.dataset.qr)}</small>`;
+      }
+    });
+  } catch (e) { $("#qrGrid").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+async function loadSuspiciousPanel() {
+  try {
+    const s = await api("/api/owner/reservations/suspicious");
+    const rows = s.suspicious_phones || s.phones || [];
+    const ips = s.suspicious_ips || s.ips || [];
+    $("#suspiciousList").innerHTML =
+      (rows.length ? "<p><strong>Phones to watch</strong></p>" + table(rows.slice(0, 8)) : "") +
+      (ips.length ? "<p><strong>Sources booking for many phones</strong></p>" + table(ips.slice(0, 8)) : "") ||
+      '<p class="muted">Nothing suspicious right now. Holds, walk-in buffer and per-phone limits are guarding the book.</p>';
+  } catch (e) { $("#suspiciousList").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
 async function ask(query) {
   const r = await post("/api/owner/ask", { query });
@@ -602,3 +658,147 @@ if (_shot.has('shot')) { document.body.classList.add('shot');
 selectTable("W2", false);
 bindAddButtons();
 loadCafe().catch((e) => console.error(e));
+
+/* ---------------------------------------------------- customer auth */
+let currentCustomer = null;
+let authPhone = "";
+
+function syncAuthUi() {
+  $("#signInToggle").textContent = currentCustomer
+    ? `Hi, ${currentCustomer.name.split(" ")[0]}` : "Sign in";
+  const note = $("#reserveAuthNote");
+  if (note) note.textContent = currentCustomer
+    ? `Signed in as ${currentCustomer.name} (${currentCustomer.phone}). Free for up to 6 guests; your booking confirms instantly.`
+    : "Free for up to 6 guests. Sign in with your phone to book — the code we send is your confirmation, and it keeps prank bookings out.";
+  if (currentCustomer) {
+    const form = $("#reserveForm");
+    if (form) {
+      form.elements.name.value = currentCustomer.name;
+      form.elements.phone.value = currentCustomer.phone;
+    }
+  }
+}
+
+async function refreshCustomer() {
+  try {
+    currentCustomer = (await api("/api/auth/customer/me")).customer;
+  } catch { currentCustomer = null; }
+  syncAuthUi();
+  return currentCustomer;
+}
+
+function openAccount(reason) {
+  $("#accountDrawer").classList.remove("hidden");
+  if (currentCustomer) renderAccount();
+  else renderSignIn(reason);
+}
+$("#signInToggle").addEventListener("click", () => openAccount());
+$("#accountClose").addEventListener("click", () =>
+  $("#accountDrawer").classList.add("hidden"));
+
+function renderSignIn(reason) {
+  $("#accountTitle").textContent = "Sign in";
+  $("#accountBody").innerHTML = `
+    <p class="muted">${reason === "reserve"
+      ? "One quick code and your table is booked — no password to remember."
+      : "Your phone is your account: reservations, orders and your usual, remembered."}</p>
+    <form id="codeForm">
+      <label>Phone <input name="phone" inputmode="tel" autocomplete="tel" required placeholder="98765 43210"></label>
+      <button class="btn wide" type="submit">Send code on WhatsApp</button>
+      <p class="form-msg" id="codeMsg"></p>
+    </form>
+    <div id="verifyBox"></div>`;
+  $("#codeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    authPhone = new FormData(e.target).get("phone").trim();
+    try {
+      const r = await post("/api/auth/customer/request-code", { phone: authPhone });
+      renderVerify(r);
+    } catch (err) { msg($("#codeMsg"), err.message, false); }
+  });
+}
+
+function renderVerify(r) {
+  $("#verifyBox").innerHTML = `
+    ${r.demo_code ? `<div class="demo-code">Demo mode — WhatsApp is mocked, so your code is
+      <strong>${esc(r.demo_code)}</strong><br><small>In production this only arrives on your phone.</small></div>` : ""}
+    <form id="verifyForm">
+      <label>6-digit code <input name="code" inputmode="numeric" autocomplete="one-time-code"
+        required maxlength="6" placeholder="••••••" style="letter-spacing:.3em"></label>
+      <label>Your name <input name="name" autocomplete="name" placeholder="For your table and usual order"></label>
+      <button class="btn wide" type="submit">Verify &amp; sign in</button>
+      <p class="form-msg" id="verifyMsg"></p>
+    </form>`;
+  $("#verifyForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    try {
+      const v = await post("/api/auth/customer/verify",
+        { phone: authPhone, code: f.code, name: f.name });
+      currentCustomer = v.customer;
+      syncAuthUi();
+      toast(`Welcome${v.customer.returning ? " back" : ""}, ${v.customer.name.split(" ")[0]}`);
+      renderAccount();
+    } catch (err) { msg($("#verifyMsg"), err.message, false); }
+  });
+}
+
+async function renderAccount() {
+  const c = currentCustomer;
+  $("#accountTitle").textContent = `Hi, ${c.name.split(" ")[0]}`;
+  $("#accountBody").innerHTML = `
+    <p class="muted">${esc(c.phone)} · ${c.visit_count} visits${c.usual_item
+      ? ` · usual: <strong>${esc(c.usual_item)}</strong>` : ""}</p>
+    <div class="account-sec"><h3>My reservations</h3><div id="myRes"><p class="muted">Loading…</p></div></div>
+    <div class="account-sec"><h3>My table orders</h3><div id="myOrders"><p class="muted">Loading…</p></div></div>
+    <div class="account-sec">
+      <label style="display:flex;gap:.6rem;align-items:flex-start;font-weight:500">
+        <input type="checkbox" id="consentToggle" ${c.consent_marketing ? "checked" : ""}
+               style="width:auto;margin-top:.25rem">
+        <span>WhatsApp me an offer when I have not visited in a while</span>
+      </label>
+      <button class="btn ghost wide" type="button" id="logoutBtn">Sign out</button>
+    </div>`;
+  $("#consentToggle").addEventListener("change", async (e) => {
+    const r = await post("/api/auth/customer/consent", { consent: e.target.checked });
+    currentCustomer = r.customer;
+    toast(e.target.checked ? "Offers on — see you soon" : "Offers off");
+  });
+  $("#logoutBtn").addEventListener("click", async () => {
+    await post("/api/auth/customer/logout");
+    currentCustomer = null;
+    syncAuthUi();
+    $("#accountDrawer").classList.add("hidden");
+    toast("Signed out");
+  });
+  try {
+    const { reservations } = await api("/api/auth/customer/reservations");
+    $("#myRes").innerHTML = reservations.length ? reservations.map((r) => `
+      <div class="account-row"><span><strong>${esc(r.date)} · ${esc(r.time)}</strong>
+        <small>${r.party_size} guests · ${esc(r.status)} · ${esc(r.confirmation_code)}</small></span>
+        ${["confirmed", "hold"].includes(r.status)
+          ? `<button class="btn ghost small" type="button" data-cancel-res="${r.id}">Cancel</button>` : ""}
+      </div>`).join("")
+      : '<p class="muted">No reservations yet. <a href="#reserve" id="acctReserve">Book your corner</a>.</p>';
+    document.querySelectorAll("[data-cancel-res]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        await post(`/api/auth/customer/reservations/${b.dataset.cancelRes}/cancel`);
+        toast("Reservation cancelled");
+        renderAccount();
+      }));
+    const link = $("#acctReserve");
+    if (link) link.addEventListener("click", () =>
+      $("#accountDrawer").classList.add("hidden"));
+  } catch (e) { $("#myRes").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  try {
+    const { orders } = await api("/api/auth/customer/orders");
+    $("#myOrders").innerHTML = orders.length ? orders.map((o) => `
+      <div class="account-row"><span><strong>Table ${esc(o.table_label)} · #${o.id}</strong>
+        <small>${o.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(", ")}</small></span>
+        <span>₹${(o.total_paise / 100).toLocaleString("en-IN")}<br>
+        <small>${esc(o.status)} · ${esc(o.payment_status)}</small></span></div>`).join("")
+      : '<p class="muted">No table orders yet. Scan the QR on your table, or try <a href="/order">demo ordering</a>.</p>';
+  } catch (e) { $("#myOrders").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+
+refreshCustomer();

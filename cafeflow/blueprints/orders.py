@@ -14,6 +14,28 @@ def menu():
     return jsonify(svc.order_menu(get_db()))
 
 
+@bp.get("/demo-tables")
+def demo_tables():
+    # Demo picker only. A real cafe sets CAFEFLOW_DEMO_MODE=0 and table
+    # tokens exist solely on printed QR codes.
+    if not current_app.config.get("DEMO_MODE"):
+        return error("Not found", 404)
+    return jsonify(svc.demo_tables(get_db()))
+
+
+@bp.post("/service-request")
+def service_request():
+    if rate_limited(f"service:{client_ip()}", 60, 3600):
+        return error("Too many requests. Please ask staff for help.", 429)
+    data = json_body(request)
+    try:
+        req, created = svc.create_service_request(
+            get_db(), data.get("session_id"), data.get("kind"))
+        return jsonify(req), 201 if created else 200
+    except svc.OrderError as e:
+        return error(str(e), 400)
+
+
 @bp.post("/session")
 def open_session():
     if rate_limited(f"session:{client_ip()}", 30, 3600):

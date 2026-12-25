@@ -1,0 +1,343 @@
+/* /order — QR table ordering flow (Phase B3).
+   QR entry: /order?table=W2&token=...  ·  No token: demo table picker. */
+initThemeToggle();
+
+const params = new URLSearchParams(location.search);
+let tableLabel = (params.get("table") || "").toUpperCase();
+let tableToken = params.get("token") || "";
+let session = null;            // {session_id, table_label, customer, welcome}
+let menuItems = [];
+let gstRate = 0.05;
+const cart = new Map();        // menu_item_id -> {qty, notes}
+let couponCode = "";
+let paymentMethod = "online_mock";
+let idempotencyKey = null;     // one per checkout attempt; reset after success
+let currentOrder = null;
+let statusTimer = null;
+
+const newKey = () => (crypto.randomUUID ? crypto.randomUUID()
+  : "ord-" + Date.now() + "-" + Math.random().toString(16).slice(2));
+
+/* ------------------------------------------------------------ step 1 */
+async function initTable() {
+  if (tableLabel && tableToken) {
+    $("#sessionTitle").textContent = `Table ${tableLabel} — your details`;
+    return;
+  }
+  // Demo picker: tokens come from the demo-only endpoint.
+  try {
+    const data = await api("/api/order/demo-tables");
+    $("#demoNote").classList.remove("hidden");
+    $("#tablePicker").classList.remove("hidden");
+    $("#tableGrid").innerHTML = data.tables.map((t) => `
+      <button type="button" class="table-pick" data-label="${esc(t.label)}"
+              data-token="${esc(t.qr_token)}" role="option" aria-selected="false">
+        <strong>${esc(t.label)}</strong>
+        <small>${esc(t.zone)} · seats ${t.seats}</small>
+      </button>`).join("");
+    document.querySelectorAll(".table-pick").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.querySelectorAll(".table-pick").forEach((x) => {
+          x.classList.remove("selected"); x.setAttribute("aria-selected", "false");
+        });
+        b.classList.add("selected"); b.setAttribute("aria-selected", "true");
+        tableLabel = b.dataset.label; tableToken = b.dataset.token;
+        $("#sessionTitle").textContent = `Table ${tableLabel} — your details`;
+      });
+    });
+  } catch (e) {
+    $("#sessionMsg").textContent =
+      "Please scan the QR code on your table to order.";
+    $("#sessionMsg").className = "form-msg err";
+    $("#sessionBtn").disabled = true;
+  }
+}
+
+$("#sessionForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const msgEl = $("#sessionMsg");
+  if (!tableLabel || !tableToken) {
+    msgEl.textContent = "Pick your table first.";
+    msgEl.className = "form-msg err";
+    return;
+  }
+  try {
+    session = await post("/api/order/session", {
+      table_label: tableLabel, token: tableToken,
+      name: f.get("name"), phone: f.get("phone"),
+      consent: !!f.get("consent"),
+    });
+    await loadMenu();
+    showMenu();
+  } catch (e) {
+    msgEl.textContent = e.message;
+    msgEl.className = "form-msg err";
+  }
+});
+
+/* ------------------------------------------------------------ step 2 */
+async function loadMenu() {
+  const data = await api("/api/order/menu");
+  menuItems = data.items;
+  gstRate = data.gst_rate || 0.05;
+}
+
+function showMenu() {
+  $("#stepSession").classList.add("hidden");
+  $("#stepStatus").classList.add("hidden");
+  $("#stepMenu").classList.remove("hidden");
+  $("#pageTitle").innerHTML = `Table ${esc(session.table_label)} — <em>what sounds good?</em>`;
+  const c = session.customer;
+  $("#welcomeNote").innerHTML = `<strong>${esc(session.welcome)}</strong>` +
+    (c.returning ? ` Visit number ${(c.visit_count || 0) + 1} — we kept your corner warm.` : "");
+  const usual = menuItems.find((m) => m.name === c.usual_item);
+  $("#usualBox").innerHTML = usual ? `
+    <div class="bill" style="margin-bottom:1.2rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap">
+      <div><strong>Your usual?</strong><br>
+      <span class="muted">${esc(usual.name)} · ${rupees(usual.price_paise)}</span></div>
+      <button class="btn small" type="button" id="usualBtn">Add my usual</button>
+    </div>` : "";
+  const ub = $("#usualBtn");
+  if (ub) ub.addEventListener("click", () => { setQty(usual.id, qtyOf(usual.id) + 1); });
+
+  const cats = [...new Set(menuItems.map((m) => m.category))];
+  $("#catTabs").innerHTML = ["All", ...cats].map((cat, i) =>
+    `<button type="button" role="tab" data-cat="${esc(cat)}" class="${i === 0 ? "active" : ""}">${esc(cat)}</button>`).join("");
+  document.querySelectorAll("#catTabs button").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#catTabs button").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      renderMenu(b.dataset.cat);
+    });
+  });
+  renderMenu("All");
+  renderBill();
+}
+
+const qtyOf = (id) => (cart.get(id) || {}).qty || 0;
+
+function setQty(id, qty) {
+  const entry = cart.get(id) || { qty: 0, notes: "" };
+  entry.qty = Math.max(0, Math.min(20, qty));
+  if (entry.qty === 0) cart.delete(id); else cart.set(id, entry);
+  document.querySelectorAll(`[data-qty-for="${id}"]`).forEach((el) => {
+    el.textContent = entry.qty;
+  });
+  renderBill();
+}
+
+function renderMenu(cat) {
+  const items = menuItems.filter((m) => cat === "All" || m.category === cat);
+  $("#menuList").innerHTML = items.map((m) => `
+    <article class="order-item">
+      <img src="${esc(m.img)}" alt="${esc(m.name)}" loading="lazy">
+      <div>
+        <h3>${m.veg ? '<span class="veg-dot" title="Vegetarian"></span>' : ""}${esc(m.name)}</h3>
+        <p class="desc">${esc(m.description || "")}</p>
+        <p class="meta">${esc(m.category)} · about ${m.prep_time_min} min${m.tag ? " · " + esc(m.tag) : ""}</p>
+        <input class="note-input ${qtyOf(m.id) ? "" : "hidden"}" data-note-for="${m.id}"
+               placeholder="Note for the kitchen — less sugar, extra hot…"
+               value="${esc((cart.get(m.id) || {}).notes || "")}" maxlength="200">
+      </div>
+      <div class="item-side">
+        <p class="price">${rupees(m.price_paise)}</p>
+        <div class="qty-ctrl">
+          <button type="button" data-dec="${m.id}" aria-label="Remove one ${esc(m.name)}">−</button>
+          <span class="qty" data-qty-for="${m.id}">${qtyOf(m.id)}</span>
+          <button type="button" data-inc="${m.id}" aria-label="Add one ${esc(m.name)}">+</button>
+        </div>
+      </div>
+    </article>`).join("");
+  document.querySelectorAll("[data-inc]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = +b.dataset.inc; setQty(id, qtyOf(id) + 1); toggleNote(id);
+    }));
+  document.querySelectorAll("[data-dec]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = +b.dataset.dec; setQty(id, qtyOf(id) - 1); toggleNote(id);
+    }));
+  document.querySelectorAll("[data-note-for]").forEach((inp) =>
+    inp.addEventListener("input", () => {
+      const entry = cart.get(+inp.dataset.noteFor);
+      if (entry) entry.notes = inp.value;
+    }));
+}
+function toggleNote(id) {
+  const inp = document.querySelector(`[data-note-for="${id}"]`);
+  if (inp) inp.classList.toggle("hidden", qtyOf(id) === 0);
+}
+
+function cartLines() {
+  return [...cart.entries()].map(([id, e]) => ({
+    item: menuItems.find((m) => m.id === id), qty: e.qty, notes: e.notes,
+  })).filter((l) => l.item && l.qty > 0);
+}
+
+function renderBill(serverOrder) {
+  const lines = cartLines();
+  const subtotal = lines.reduce((s, l) => s + l.item.price_paise * l.qty, 0);
+  const gst = Math.round(subtotal * gstRate);
+  $("#billLines").innerHTML = lines.length ? `
+    ${lines.map((l) => `<div class="bill-row"><span>${l.qty} × ${esc(l.item.name)}</span>
+      <span>${rupees(l.item.price_paise * l.qty)}</span></div>`).join("")}
+    <div class="bill-row"><span class="muted">Subtotal</span><span>${rupees(subtotal)}</span></div>
+    <div class="bill-row"><span class="muted">GST (${Math.round(gstRate * 100)}%)</span><span>${rupees(gst)}</span></div>
+    ${couponCode ? `<div class="bill-row"><span class="muted">Coupon ${esc(couponCode)}</span>
+      <span class="muted">discount applied by kitchen bill</span></div>` : ""}
+    <div class="bill-row total"><span>To pay</span><span>${rupees(subtotal + gst)}${couponCode ? " *" : ""}</span></div>
+    ${couponCode ? '<p class="muted small">* Final total after coupon discount is confirmed on your order.</p>' : ""}`
+    : '<p class="muted">Add something from the menu first.</p>';
+  const count = lines.reduce((s, l) => s + l.qty, 0);
+  $("#cartBar").classList.toggle("hidden", count === 0 || !$("#stepMenu").offsetParent);
+  $("#cartCount").textContent = count ? `${count} item${count > 1 ? "s" : ""}` : "";
+  $("#cartTotal").textContent = count ? "· " + rupees(subtotal + gst) : "";
+}
+
+$("#couponForm").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  couponCode = new FormData(ev.target).get("coupon").trim().toUpperCase();
+  const m = $("#couponMsg");
+  m.textContent = couponCode
+    ? `Coupon ${couponCode} will be checked when you place the order. Codes are created by the owner.`
+    : "";
+  m.className = "form-msg ok";
+  renderBill();
+});
+
+document.querySelectorAll(".pay-choice").forEach((b) => {
+  b.addEventListener("click", () => {
+    document.querySelectorAll(".pay-choice").forEach((x) => {
+      x.classList.remove("selected"); x.setAttribute("aria-checked", "false");
+    });
+    b.classList.add("selected"); b.setAttribute("aria-checked", "true");
+    paymentMethod = b.dataset.pay;
+  });
+});
+
+$("#placeOrderBtn").addEventListener("click", async () => {
+  const msgEl = $("#orderMsg");
+  const lines = cartLines();
+  if (!lines.length) {
+    msgEl.textContent = "Add at least one item first.";
+    msgEl.className = "form-msg err";
+    return;
+  }
+  if (!idempotencyKey) idempotencyKey = newKey();
+  const btn = $("#placeOrderBtn");
+  btn.disabled = true; btn.textContent = "Placing order…";
+  try {
+    currentOrder = await post("/api/order/orders", {
+      session_id: session.session_id,
+      items: lines.map((l) => ({ menu_item_id: l.item.id, qty: l.qty, notes: l.notes })),
+      payment_method: paymentMethod,
+      idempotency_key: idempotencyKey,
+      coupon_code: couponCode || undefined,
+    });
+    idempotencyKey = null;
+    cart.clear(); couponCode = "";
+    showStatus();
+  } catch (e) {
+    msgEl.textContent = e.message;
+    msgEl.className = "form-msg err";
+  } finally {
+    btn.disabled = false; btn.textContent = "Place order";
+  }
+});
+
+/* ------------------------------------------------------------ step 3 */
+const STEPS = ["placed", "accepted", "preparing", "ready", "served"];
+const STEP_LABEL = { placed: "Placed", accepted: "Accepted", preparing: "Preparing",
+                     ready: "Ready", served: "Served" };
+
+function showStatus() {
+  $("#stepMenu").classList.add("hidden");
+  $("#cartBar").classList.add("hidden");
+  $("#stepStatus").classList.remove("hidden");
+  $("#pageTitle").innerHTML = `Table ${esc(session.table_label)} — <em>order #${currentOrder.id}</em>`;
+  renderStatus(currentOrder);
+  clearInterval(statusTimer);
+  statusTimer = setInterval(pollStatus, 4000);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function pollStatus() {
+  try {
+    currentOrder = await api(
+      `/api/order/orders/${currentOrder.id}/status?session_id=${session.session_id}`);
+    renderStatus(currentOrder);
+    if (["served", "closed", "cancelled"].includes(currentOrder.status)) {
+      clearInterval(statusTimer);
+    }
+  } catch (e) { /* keep polling; transient network */ }
+}
+
+function renderStatus(o) {
+  const idx = STEPS.indexOf(o.status);
+  $("#statusSteps").innerHTML = STEPS.map((s, i) => `
+    <div class="status-step ${i < idx ? "done" : i === idx ? "now" : ""}">${STEP_LABEL[s]}</div>`).join("");
+  const wait = o.wait_range_minutes || [o.estimated_minutes, o.estimated_minutes];
+  if (o.status === "cancelled") {
+    $("#waitBig").textContent = "Order cancelled";
+    $("#statusText").textContent = "Please ask staff if this was a mistake.";
+  } else if (o.status === "ready") {
+    $("#waitBig").textContent = "Ready — coming to your table";
+    $("#statusText").textContent = "Fresh off the counter.";
+  } else if (["served", "closed"].includes(o.status)) {
+    $("#waitBig").textContent = "Served. Enjoy.";
+    $("#statusText").textContent = "Add more items anytime, or ask for the bill below.";
+  } else if (o.status === "placed") {
+    $("#waitBig").textContent = `About ${wait[0]}–${wait[1]} min`;
+    $("#statusText").textContent =
+      "Waiting for staff to accept (pay-at-counter orders). Please pay at the counter when you leave.";
+  } else {
+    $("#waitBig").textContent = `About ${wait[0]}–${wait[1]} min`;
+    $("#statusText").textContent = o.status === "preparing"
+      ? "The kitchen is on it." : "Accepted — the kitchen queue is moving.";
+  }
+  $("#statusEyebrow").textContent =
+    `Order #${o.id} · ${o.payment_status === "paid" ? "Paid" : "Pay at counter"}`;
+  $("#statusBill").innerHTML = `
+    ${o.items.map((i) => `<div class="bill-row"><span>${i.qty} × ${esc(i.name)}${i.notes ? ` <span class="muted">(${esc(i.notes)})</span>` : ""}</span>
+      <span>${rupees(i.price_paise * i.qty)}</span></div>`).join("")}
+    <div class="bill-row"><span class="muted">Subtotal</span><span>${rupees(o.subtotal_paise)}</span></div>
+    ${o.discount_paise ? `<div class="bill-row"><span class="muted">Coupon ${esc(o.coupon_code || "")}</span><span>−${rupees(o.discount_paise)}</span></div>` : ""}
+    <div class="bill-row"><span class="muted">GST</span><span>${rupees(o.gst_paise)}</span></div>
+    <div class="bill-row total"><span>Total</span><span>${rupees(o.total_paise)}</span></div>`;
+}
+
+document.querySelectorAll("[data-service]").forEach((b) => {
+  b.addEventListener("click", async () => {
+    const m = $("#serviceMsg");
+    try {
+      await post("/api/order/service-request",
+        { session_id: session.session_id, kind: b.dataset.service });
+      b.classList.add("sent");
+      b.textContent = b.textContent.replace(/ ✓$/, "") + " ✓";
+      m.textContent = "Sent — staff can see it on their screen.";
+      m.className = "form-msg ok";
+    } catch (e) {
+      m.textContent = e.message;
+      m.className = "form-msg err";
+    }
+  });
+});
+
+$("#addMoreBtn").addEventListener("click", () => {
+  clearInterval(statusTimer);
+  showMenu();
+});
+
+initTable();
+
+/* Signed in on the website? Prefill name/phone (guest ordering still fine). */
+(async () => {
+  try {
+    const { customer } = await api("/api/auth/customer/me");
+    const form = $("#sessionForm");
+    form.elements.name.value = customer.name;
+    form.elements.phone.value = customer.phone;
+    $("#sessionHint").textContent =
+      `Signed in as ${customer.name} — just pick your table and order.`;
+  } catch { /* guest at the table: name + phone as usual */ }
+})();

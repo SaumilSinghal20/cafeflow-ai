@@ -21,6 +21,21 @@ def index():
     return send_from_directory(STATIC, "index.html")
 
 
+@bp.get("/order")
+def order_page():
+    return send_from_directory(STATIC, "order.html")
+
+
+@bp.get("/kitchen")
+def kitchen_page():
+    return send_from_directory(STATIC, "kitchen.html")
+
+
+@bp.get("/counter")
+def counter_page():
+    return send_from_directory(STATIC, "counter.html")
+
+
 @bp.get("/<path:path>")
 def static_files(path):
     full = os.path.normpath(os.path.join(STATIC, path))
@@ -55,6 +70,10 @@ def availability():
 
 @bp.post("/api/reservations")
 def create_reservation():
+    # Booking requires a verified phone (customer sign-in). The verified
+    # phone IS the anti-prank confirmation, so authenticated bookings
+    # confirm immediately — no separate hold code.
+    from flask import session as flask_session
     data = json_body(request)
     # Honeypot: bots fill hidden fields humans never see.
     if data.get("website") or data.get("company_url"):
@@ -64,6 +83,10 @@ def create_reservation():
     if isinstance(started, (int, float)) and started > 0:
         if time.time() * 1000 - started < 2000:
             return error("Please take a moment and try again.", 400)
+    if not flask_session.get("customer_id"):
+        return error("Please sign in with your phone to reserve a table.",
+                     401, auth_required=True)
+    data["phone"] = flask_session.get("customer_phone") or data.get("phone")
     ip = client_ip()
     phone = str(data.get("phone") or "").strip()
     cfg_limits = current_app.config
@@ -91,7 +114,7 @@ def create_reservation():
             get_db(), data.get("name"), phone, data.get("date"),
             data.get("time"), data.get("party_size"),
             source_ip=ip,
-            hold_minutes=cfg["RESERVATION_HOLD_MINUTES"],
+            hold_minutes=0,  # phone already verified by sign-in code
             free_party_cap=cfg["FREE_PARTY_CAP"],
             walkin_buffer_fraction=cfg["WALKIN_BUFFER_FRACTION"],
             deposit_paid=deposit_paid,

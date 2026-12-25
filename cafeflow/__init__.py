@@ -10,6 +10,7 @@ import os
 from flask import Flask, jsonify, request
 
 import core
+import customer_auth
 import orders as order_svc
 import seed as seed_mod
 from .config import Config
@@ -27,8 +28,9 @@ def create_app(config_overrides=None):
 
     _ensure_database(app)
 
-    from .blueprints import kitchen, orders, owner, public
+    from .blueprints import customer, kitchen, orders, owner, public
     app.register_blueprint(public.bp)
+    app.register_blueprint(customer.bp)
     app.register_blueprint(owner.bp)
     app.register_blueprint(orders.bp)
     app.register_blueprint(kitchen.bp)
@@ -72,5 +74,6 @@ def _ensure_database(app):
     try:
         core.init_db(conn)               # additive migrations (anti-prank cols)
         order_svc.ensure_order_schema(conn)
+        customer_auth.ensure_auth_schema(conn)
     finally:
         conn.close()
