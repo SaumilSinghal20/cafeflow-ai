@@ -125,6 +125,17 @@
         </form>
       </div>
 
+      <div class="card" data-owner-only>
+        <h3>WhatsApp</h3>
+        <div id="whatsappStatus"><p class="muted">Loading…</p></div>
+        <form id="whatsappTestForm" class="ask-row" style="margin-top:1rem">
+          <label>Test number <input name="phone" inputmode="tel" placeholder="98XXXXXXXX"></label>
+          <button class="btn" type="submit">Send test message</button>
+        </form>
+        <p class="form-msg" id="whatsappMsg"></p>
+        <div id="whatsappRecent" class="table-wrap"></div>
+      </div>
+
       <div class="card">
         <h3>Ask your cafe anything</h3>
         <form id="askForm" class="ask-row">

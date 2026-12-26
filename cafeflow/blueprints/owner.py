@@ -101,11 +101,47 @@ def inactive():
 def messages():
     rows = get_db().execute(
         "SELECT * FROM message_log ORDER BY id DESC LIMIT 50").fetchall()
-    cloud = bool(current_app.config.get("WHATSAPP_TOKEN"))
+    status = messaging.provider_status(
+        messaging.settings_from_config(current_app.config))
     return jsonify({"messages": [dict(r) for r in rows],
+                    "whatsapp": status,
                     "note": ("WhatsApp Cloud API configured."
-                             if cloud else
+                             if status["cloud_configured"] else
                              "Mock WhatsApp log — nothing was really sent.")})
+
+
+@bp.get("/whatsapp/status")
+@owner_required
+def whatsapp_status():
+    rows = get_db().execute(
+        "SELECT id, channel, body, status, detail, created_at"
+        " FROM message_log ORDER BY id DESC LIMIT 10").fetchall()
+    return jsonify({
+        "whatsapp": messaging.provider_status(
+            messaging.settings_from_config(current_app.config)),
+        "recent": [dict(r) for r in rows]})
+
+
+@bp.post("/whatsapp/test")
+@owner_required
+def whatsapp_test():
+    """Owner-only test send (rate limited). Mock logs; cloud sends to the
+    entered number subject to the demo-recipient guard."""
+    if rate_limited(f"wa-test:{client_ip()}", 10, 3600):
+        return error("Too many test messages. Try again later.", 429)
+    data = json_body(request)
+    phone = "".join(ch for ch in str(data.get("phone") or "") if ch.isdigit())
+    if len(phone) < 10:
+        return error("Enter a valid phone number.", 400)
+    db = get_db()
+    result = messaging.send_message(
+        db, phone,
+        "Brew & Bean (CafeFlow demo): WhatsApp is connected. "
+        "This is a test message from your owner dashboard.",
+        settings=messaging.settings_from_config(current_app.config))
+    db.commit()
+    return jsonify({"ok": result["status"] in ("sent", "mock_sent"),
+                    "result": result})
 
 
 @bp.post("/ask")

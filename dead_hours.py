@@ -163,7 +163,9 @@ def approve(conn, coupon_code, discount_percent=20, category="all coffees",
             f"Brew & Bean — use code {code} for {discount}% off, valid till "
             f"{ends.isoformat()}. Reply STOP to opt out.",
             customer_id=c["id"], campaign_id=campaign_id,
-            settings=messaging_settings)
+            settings=messaging_settings, kind="offer",
+            offer_params=[c['name'].split()[0], str(discount), code,
+                          ends.isoformat()])
     conn.commit()
     return {
         "campaign_id": campaign_id, "offer_id": offer_id, "coupon_code": code,

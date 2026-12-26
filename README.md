@@ -58,7 +58,7 @@ architecture and `FLOW_DIAGRAMS.md` for product flows.
 - **Payments** — Razorpay integration is code-complete but env-gated;
   without test keys in env, checkout/token payment is a labelled mock.
   No keys in the repo.
-- **WhatsApp / OTP** — sends are mock log rows unless WhatsApp Cloud env
+- **WhatsApp / OTP** — sends are mock log rows unless WhatsApp Cloud env (free Meta test-number demo: see `WHATSAPP_DEMO.md`)
   vars are set; sign-in codes are shown labelled demo-only and never
   returned when `CAFEFLOW_DEMO_MODE=0`.
 - **Data** — 10,000 synthetic seeded customers; the cafe, menu, contact

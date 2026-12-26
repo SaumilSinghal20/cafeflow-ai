@@ -83,7 +83,7 @@ def request_code(conn, phone, messaging_settings=None):
         f"Valid {CODE_TTL_MINUTES} minutes. Never share it.",
         customer_id=customer["id"] if customer else None,
         settings=messaging_settings,
-        template="cafeflow_otp", template_params=[code])
+        kind="otp", template_params=[code])
     conn.commit()
     return {"phone": phone, "code": code, "expires_in_minutes": CODE_TTL_MINUTES}
 

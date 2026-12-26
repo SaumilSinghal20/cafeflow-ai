@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS message_log (
     channel TEXT NOT NULL,
     body TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'mock_sent',
+    detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_customers_last_visit ON customers(last_visit);
@@ -161,6 +162,7 @@ def init_db(conn):
         ("reservations", "token_amount_paise", "INTEGER NOT NULL DEFAULT 0"),
         ("reservations", "token_status", "TEXT NOT NULL DEFAULT 'none'"),
         ("reservations", "token_payment_id", "TEXT"),
+        ("message_log", "detail", "TEXT NOT NULL DEFAULT ''"),
     ]:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
         if col not in cols:
@@ -777,7 +779,9 @@ def create_inactive_campaign(conn, name, inactive_days, coupon_code,
             f"Use code {code} for {discount_percent}% off, valid till {ends.isoformat()}. "
             f"Reply STOP to opt out.",
             customer_id=c["id"], campaign_id=campaign_id,
-            settings=messaging_settings)
+            settings=messaging_settings, kind="offer",
+            offer_params=[c['name'].split()[0], str(discount_percent), code,
+                          ends.isoformat()])
     conn.commit()
     return {"campaign_id": campaign_id, "offer_id": offer_id, "coupon_code": code,
             "segment_total": segment["total"],

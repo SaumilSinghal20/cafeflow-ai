@@ -59,3 +59,12 @@ class Config:
     WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
     WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
     WHATSAPP_API_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v21.0")
+    # Demo integration (WHATSAPP_DEMO.md): template OTP/offers + demo guard.
+    WHATSAPP_OTP_TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "cafeflow_otp")
+    WHATSAPP_OTP_LANGUAGE = os.environ.get("WHATSAPP_OTP_LANGUAGE", "en")
+    WHATSAPP_OTP_BUTTON = os.environ.get("WHATSAPP_OTP_BUTTON", "0")
+    WHATSAPP_OFFER_TEMPLATE = os.environ.get("WHATSAPP_OFFER_TEMPLATE", "")
+    WHATSAPP_OFFER_LANGUAGE = os.environ.get("WHATSAPP_OFFER_LANGUAGE", "en")
+    WHATSAPP_DEMO_TEXT = os.environ.get("WHATSAPP_DEMO_TEXT", "0")
+    WHATSAPP_DEMO_RECIPIENTS = os.environ.get("WHATSAPP_DEMO_RECIPIENTS", "")
+    WHATSAPP_TRANSPORT = None  # injectable in tests only

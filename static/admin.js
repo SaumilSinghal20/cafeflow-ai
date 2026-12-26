@@ -325,7 +325,7 @@ const _loadDashboard = loadDashboard;
 loadDashboard = async function () {
   await applyRole();
   await _loadDashboard();
-  loadStaffPanel(); loadThemePanel(); loadDeadHours();
+  loadStaffPanel(); loadThemePanel(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel();
 };
 
 async function loadTokenSettings() {
@@ -347,4 +347,35 @@ $("#tokenSettingsForm")?.addEventListener("submit", async (e) => {
       token_late_policy: f.token_late_policy });
     $("#tokenSettingsMsg").textContent = "Token policy saved.";
   } catch (err) { $("#tokenSettingsMsg").textContent = err.message; }
+});
+
+async function loadWhatsappPanel() {
+  const box = $("#whatsappStatus"); if (!box || staffRole !== "owner") return;
+  try {
+    const r = await api("/api/owner/whatsapp/status");
+    const w = r.whatsapp;
+    box.innerHTML =
+      `<p><strong>${w.cloud_configured ? "WhatsApp Cloud connected" : "Mock mode — nothing really sent"}</strong></p>` +
+      `<p class="muted">Provider: ${w.provider}` +
+      (w.phone_number_id_masked ? ` · Phone ID ${w.phone_number_id_masked}` : "") +
+      `<br>OTP template: ${w.otp_template} (${w.otp_language})${w.otp_button ? " + copy-code button" : ""}` +
+      `<br>Offer template: ${w.offer_template}` +
+      `<br>Demo guard: ${w.demo_guard_active ? `on — ${w.demo_recipients_count} recipient(s) only` : "off"}` +
+      ` · Text fallback: ${w.demo_text_fallback ? "on" : "off"}</p>`;
+    const rows = (r.recent || []).map(m =>
+      `<tr><td>${m.created_at}</td><td>${m.status}</td><td>${(m.detail || "").replace(/</g, "&lt;")}</td></tr>`).join("");
+    $("#whatsappRecent").innerHTML = rows
+      ? `<table><thead><tr><th>When</th><th>Status</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<p class="muted">No messages logged yet.</p>`;
+  } catch { box.innerHTML = `<p class="muted">WhatsApp status unavailable.</p>`; }
+}
+$("#whatsappTestForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const phone = new FormData(e.target).get("phone");
+  try {
+    const r = await post("/api/owner/whatsapp/test", { phone });
+    $("#whatsappMsg").textContent =
+      `Test ${r.result.status}${r.result.detail ? " — " + r.result.detail : ""}`;
+    loadWhatsappPanel();
+  } catch (err) { $("#whatsappMsg").textContent = err.message; }
 });
