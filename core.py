@@ -1359,91 +1359,125 @@ def list_public_offers(conn):
         if offer_status(r) == "live":
             d = dict(r)
             d["live_status"] = "live"
+            try:
+                import coupons as _coupons
+                d.update(_coupons.rules_from_offer(r))
+            except Exception:
+                pass
             out.append(d)
     return out
 
 
-def parse_offer_prompt(prompt):
-    """Local rule-based parser (free, offline). Extracts discount, category,
-    duration and vibe from an owner prompt. Never extracts/invents a coupon."""
+def parse_offer_prompt(prompt, conn=None, settings=None):
+    """Coupon Builder v2 prompt parse: discount type (percent/flat/full),
+    eligible dishes/categories, min order, max cap, dates, vibe.
+    Groq when configured + deterministic fallback (coupons.py).
+    Never extracts/invents a coupon code."""
     text = (prompt or "").strip()
     if not text:
         raise ValueError("Prompt is required.")
-    m = re.search(r"(\d{1,2})\s*(?:%|percent)", text, re.I)
-    discount = int(m.group(1)) if m else None
-    if discount is None or discount < 1 or discount > 90:
-        raise ValueError("Could not find a discount like '20% off' in the prompt.")
-
-    categories = ["coffee", "coffees", "pizza", "burger", "burgers", "pasta",
-                  "dessert", "desserts", "breakfast", "shakes", "mocktails",
-                  "sandwiches", "everything", "entire menu", "all items"]
-    category = "everything"
+    import coupons
+    items = coupons.menu_items(conn) if conn is not None else [
+        {"id": i + 1, "name": m["item"], "category": m["category"]}
+        for i, m in enumerate(MENU)]
+    rules, parser = coupons.parse_prompt_rules(
+        text, conn=conn, items=items, settings=settings)
+    if not rules:
+        raise ValueError(
+            "Could not find a discount like '20% off', '₹100 off' or "
+            "'full discount' in the prompt.")
     low = text.lower()
-    for c in categories:
-        if c in low:
-            category = "all coffees" if c in ("coffee", "coffees") else c
-            break
-
     starts = today()
     if "weekend" in low:
-        # coming Saturday .. Sunday (or today if already weekend)
         offset = (5 - starts.weekday()) % 7
         starts = starts + timedelta(days=offset)
         ends = starts + timedelta(days=1)
         duration = "This Weekend Only"
-    elif "today" in low:
-        ends = starts
-        duration = "Today Only"
     elif "tomorrow" in low:
         starts = starts + timedelta(days=1)
         ends = starts
         duration = "Tomorrow Only"
+    elif "today" in low:
+        ends = starts
+        duration = "Today Only"
     else:
-        m2 = re.search(r"(\d+)\s*days?", low)
-        days = int(m2.group(1)) if m2 else 7
-        ends = starts + timedelta(days=days - 1)
-        duration = f"Next {days} Days"
-
+        # Explicit date range wins over "N days".
+        try:
+            import themes as _themes
+            ds, de = _themes._parse_dates(text, None)
+            if ds != today() or de != today() + timedelta(days=2):
+                starts, ends = ds, de
+                duration = f"{starts.isoformat()} to {ends.isoformat()}"
+            else:
+                raise ValueError
+        except Exception:
+            m2 = re.search(r"(\d+)\s*days?", low)
+            days = int(m2.group(1)) if m2 else 7
+            ends = starts + timedelta(days=days - 1)
+            duration = f"Next {days} Days"
     vibe = ""
     for v in ["cozy", "monsoon", "festive", "summer", "winter", "birthday",
               "romantic", "student", "morning"]:
         if v in low:
             vibe = v
             break
-
-    title = f"{discount}% OFF"
-    subtitle = category.title() if category != "everything" else "Entire Menu"
+    if rules["discount_type"] == "full":
+        title = "FULL DISCOUNT"
+    elif rules["discount_type"] == "flat":
+        title = f"{coupons.rupees(rules['discount_value_paise'])} OFF"
+    else:
+        title = f"{rules['discount_percent']}% OFF"
+    scope = (", ".join(rules.get("eligible_item_names") or [])
+             or ", ".join(rules["eligible_categories"])
+             or "Entire Menu")
+    category = ("all coffees"
+                if set(rules["eligible_categories"]) ==
+                {"Coffee", "Cold & Matcha", "Signature"}
+                else ", ".join(rules["eligible_categories"])
+                if rules["eligible_type"] == "categories"
+                else "selected dishes" if rules["eligible_type"] == "items"
+                else "everything")
     return {
-        "discount_percent": discount,
+        **rules,
         "category": category,
         "starts_on": starts.isoformat(),
         "ends_on": ends.isoformat(),
         "duration_label": duration,
         "vibe": vibe,
         "title": title,
-        "subtitle": subtitle,
+        "subtitle": scope.title() if scope != "Entire Menu" else scope,
+        "parser": parser,
     }
 
 
-def publish_banner_offer(conn, prompt, coupon_code, per_customer_limit=1):
-    """Publish an AI-banner offer. Owner-entered coupon code is mandatory."""
+def publish_banner_offer(conn, prompt, coupon_code, per_customer_limit=1,
+                         rules_override=None, settings=None,
+                         total_redemption_limit=None):
+    """Publish an AI-banner offer. Owner-entered coupon code is mandatory.
+    rules_override = owner-edited Coupon Builder rules from preview."""
+    import coupons
+    coupons.ensure_coupon_schema(conn)
     code = _require_owner_coupon(coupon_code)
-    parsed = parse_offer_prompt(prompt)
+    parsed = parse_offer_prompt(prompt, conn=conn, settings=settings)
+    if rules_override:
+        rules = coupons.normalize_rules(
+            {**parsed, **rules_override}, conn=conn)
+    else:
+        if parsed.get("needs_full_discount_confirm"):
+            raise ValueError(
+                "Full discount makes eligible items free. Confirm it in "
+                "the coupon builder before publishing.")
+        rules = coupons.normalize_rules(parsed, conn=conn)
     existing = conn.execute(
         "SELECT id FROM offers WHERE coupon_code = ?", (code,)).fetchone()
     if existing:
         raise CouponRequiredError(f"Coupon code {code} already exists. Choose another.")
-    cur = conn.execute(
-        """INSERT INTO offers
-           (title, discount_percent, category, coupon_code, audience, status,
-            starts_on, ends_on, per_customer_limit, banner_prompt, created_at)
-           VALUES (?, ?, ?, ?, 'public', 'published', ?, ?, ?, ?, ?)""",
-        (f"{parsed['title']} — {parsed['subtitle']}", parsed["discount_percent"],
-         parsed["category"], code, parsed["starts_on"], parsed["ends_on"],
-         int(per_customer_limit), prompt, _now()),
-    )
+    offer_id = coupons.insert_offer(
+        conn, f"{parsed['title']} — {parsed['subtitle']}", code, rules,
+        "public", parsed["starts_on"], parsed["ends_on"],
+        per_customer_limit, total_redemption_limit, banner_prompt=prompt)
     conn.commit()
-    return {"id": cur.lastrowid, "coupon_code": code, **parsed}
+    return {"id": offer_id, "coupon_code": code, **parsed, **rules}
 
 
 # ------------------------------------------------------- inactive automation
@@ -1468,23 +1502,28 @@ def inactive_customers(conn, days, limit=100, offset=0):
 
 def create_inactive_campaign(conn, name, inactive_days, coupon_code,
                              discount_percent, valid_days=14, max_recipients=500,
-                             messaging_settings=None):
+                             messaging_settings=None, rules_override=None):
     """Segment inactive customers and 'send' a mock WhatsApp campaign.
     The coupon code must be created by the owner."""
+    import coupons
+    coupons.ensure_coupon_schema(conn)
     code = _require_owner_coupon(coupon_code)
     if conn.execute("SELECT id FROM offers WHERE coupon_code = ?", (code,)).fetchone():
         raise CouponRequiredError(f"Coupon code {code} already exists. Choose another.")
+    if rules_override:
+        rules = coupons.normalize_rules(
+            {"discount_percent": int(discount_percent), **rules_override},
+            conn=conn)
+    else:
+        rules = coupons.normalize_rules(
+            {"discount_type": "percent",
+             "discount_percent": int(discount_percent)}, conn=conn)
     segment = inactive_customers(conn, inactive_days, limit=max_recipients)
     starts = today()
     ends = starts + timedelta(days=int(valid_days) - 1)
-    cur = conn.execute(
-        """INSERT INTO offers
-           (title, discount_percent, category, coupon_code, audience, status,
-            starts_on, ends_on, per_customer_limit, created_at)
-           VALUES (?, ?, 'everything', ?, 'inactive', 'published', ?, ?, 1, ?)""",
-        (name, int(discount_percent), code, starts.isoformat(), ends.isoformat(), _now()),
-    )
-    offer_id = cur.lastrowid
+    offer_id = coupons.insert_offer(
+        conn, name, code, rules, "inactive", starts.isoformat(),
+        ends.isoformat(), 1)
     cur = conn.execute(
         """INSERT INTO campaigns (name, offer_id, inactive_days, recipient_count, created_at)
            VALUES (?, ?, ?, ?, ?)""",
@@ -1499,7 +1538,7 @@ def create_inactive_campaign(conn, name, inactive_days, coupon_code,
         messaging.send_message(
             conn, c["phone"],
             f"Hi {c['name'].split()[0]}, we miss you at Brew & Bean! "
-            f"Use code {code} for {discount_percent}% off, valid till {ends.isoformat()}. "
+            f"Use code {code}: {rules['terms']}, valid till {ends.isoformat()}. "
             f"Reply STOP to opt out.",
             customer_id=c["id"], campaign_id=campaign_id,
             settings=messaging_settings, kind="offer",
@@ -1507,6 +1546,7 @@ def create_inactive_campaign(conn, name, inactive_days, coupon_code,
                           ends.isoformat()])
     conn.commit()
     return {"campaign_id": campaign_id, "offer_id": offer_id, "coupon_code": code,
+            "terms": rules["terms"],
             "segment_total": segment["total"],
             "recipients_messaged_mock": len(segment["customers"]),
             "ends_on": ends.isoformat()}

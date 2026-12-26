@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 import core
+import coupons
 import messaging
 
 CAPACITY_COVERS = core.SLOT_CAPACITY_COVERS  # 40 guests per slot
@@ -125,28 +126,36 @@ def proposal(conn):
 
 def approve(conn, coupon_code, discount_percent=20, category="all coffees",
             valid_days=7, max_recipients=500, messaging_settings=None,
-            weekday_name=None, time_label=None):
+            weekday_name=None, time_label=None, rules_override=None):
     """Owner approval: create offer + campaign to consent segment."""
     code = core._require_owner_coupon(coupon_code)  # owner-only rule
     if conn.execute("SELECT 1 FROM offers WHERE coupon_code = ?",
                     (code,)).fetchone():
         raise DeadHoursError(f"Coupon code {code} already exists. Choose another.")
-    discount = int(discount_percent)
-    if not 1 <= discount <= 90:
-        raise DeadHoursError("Discount must be between 1 and 90%.")
+    coupons.ensure_coupon_schema(conn)
+    if rules_override:
+        rules = coupons.normalize_rules(
+            {"discount_percent": int(discount_percent), **rules_override},
+            conn=conn)
+    else:
+        discount = int(discount_percent)
+        if not 1 <= discount <= 90:
+            raise DeadHoursError("Discount must be between 1 and 90%.")
+        rules = coupons.normalize_rules(
+            {"discount_type": "percent", "discount_percent": discount},
+            conn=conn)
+        if category and category != "everything":
+            rules["legacy_category"] = category.lower()
+            rules["terms"] = f"{discount}% off {category}"
+    discount = rules["discount_percent"]
     seg = segment_customers(conn, limit=max_recipients)
     starts = core.today()
     ends = starts + timedelta(days=int(valid_days) - 1)
     slot_label = " ".join(x for x in [weekday_name, time_label] if x) or "quiet hours"
-    cur = conn.execute(
-        """INSERT INTO offers
-           (title, discount_percent, category, coupon_code, audience, status,
-            starts_on, ends_on, per_customer_limit, created_at)
-           VALUES (?, ?, ?, ?, 'inactive', 'published', ?, ?, 1, ?)""",
-        (f"Dead-hours {slot_label}: {discount}% OFF", discount,
-         category or "everything", code, starts.isoformat(),
-         ends.isoformat(), core._now()))
-    offer_id = cur.lastrowid
+    offer_id = coupons.insert_offer(
+        conn, f"Dead-hours {slot_label}: {rules['terms']}", code, rules,
+        "inactive", starts.isoformat(), ends.isoformat(), 1,
+        category=rules.get("legacy_category"))
     cur = conn.execute(
         """INSERT INTO campaigns (name, offer_id, inactive_days, recipient_count, created_at)
            VALUES (?, ?, 0, ?, ?)""",
@@ -160,7 +169,7 @@ def approve(conn, coupon_code, discount_percent=20, category="all coffees",
         messaging.send_message(
             conn, c["phone"],
             f"Hi {c['name'].split()[0]}, {slot_label} is our quiet time at "
-            f"Brew & Bean — use code {code} for {discount}% off, valid till "
+            f"Brew & Bean — use code {code}: {rules['terms']}, valid till "
             f"{ends.isoformat()}. Reply STOP to opt out.",
             customer_id=c["id"], campaign_id=campaign_id,
             settings=messaging_settings, kind="offer",
@@ -172,5 +181,5 @@ def approve(conn, coupon_code, discount_percent=20, category="all coffees",
         "segment_total": seg["total"],
         "recipients_messaged_mock": len(seg["customers"]),
         "starts_on": starts.isoformat(), "ends_on": ends.isoformat(),
-        "slot": slot_label,
+        "slot": slot_label, "terms": rules["terms"],
     }

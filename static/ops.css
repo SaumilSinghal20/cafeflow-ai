@@ -225,3 +225,24 @@ html[data-theme="dark"] .pay-badge.paid{background:#2c5f47;color:#fdf8ec}
   .kds-grid{grid-template-columns:minmax(0,1fr)}
   .bill{padding:1.05rem}
 }
+
+/* Coupon Builder v2 + menu manager */
+.coupon-rules{border:1px solid var(--line);border-radius:12px;padding:1rem;margin:.8rem 0;background:var(--bone-2)}
+.coupon-rules legend,.coupon-rules .rules-head{font-weight:700;margin-bottom:.6rem}
+.coupon-rules .row{display:flex;gap:.8rem;flex-wrap:wrap}
+.coupon-rules .row label{flex:1 1 150px}
+.item-picker{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:.6rem;background:var(--bone)}
+.item-picker label{display:flex;gap:.55rem;align-items:center;padding:.35rem .2rem;font-weight:500;cursor:pointer}
+.item-picker input{width:auto}
+.rules-terms{font-weight:700;color:var(--green);margin:.7rem 0 0}
+.full-confirm{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;color:#8a2b1d}
+.full-confirm input{width:auto;margin-top:.25rem}
+.danger-btn{background:#8a2b1d;color:#fff;border-color:#8a2b1d}
+.menu-mgr-row{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:.7rem 0;border-bottom:1px solid var(--line);align-items:center}
+.menu-mgr-row .actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+.menu-mgr-row input[type=number]{width:110px}
+.strike{text-decoration:line-through;color:var(--muted)}
+.badge-pill{display:inline-block;padding:.15rem .55rem;border:1px solid var(--caramel);border-radius:999px;font-size:.78rem;font-weight:700;color:var(--caramel)}
+.highlight-badge{display:inline-block;padding:.12rem .5rem;border:1px solid var(--caramel);
+  border-radius:999px;font-size:.72rem;font-weight:700;color:var(--caramel);margin-left:.4rem}
+.price-strike{text-decoration:line-through;opacity:.6;margin-right:.35rem}

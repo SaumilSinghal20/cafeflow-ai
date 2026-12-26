@@ -11,6 +11,7 @@ import secrets
 from datetime import date, datetime
 
 import core
+import coupons
 
 GST_RATE_DEFAULT = 0.05          # restaurant GST; configurable via env in Flask layer
 PARALLEL_STATIONS = 2            # kitchen orders cooked in parallel (wait engine)
@@ -156,6 +157,7 @@ def ensure_order_schema(conn):
     """Create order tables + seed menu/tables if missing. Idempotent;
     safe to run on every app startup (Render free tier reseeds anyway)."""
     conn.executescript(ORDER_SCHEMA)
+    coupons.ensure_coupon_schema(conn)
     for col, ddl in [("booking_token_adjustment_paise",
                       "INTEGER NOT NULL DEFAULT 0"),
                      ("token_excess_paise", "INTEGER NOT NULL DEFAULT 0"),
@@ -221,15 +223,21 @@ def order_menu(conn):
     rows = sorted(rows, key=lambda r: (
         CATEGORY_ORDER.index(r["category"])
         if r["category"] in CATEGORY_ORDER else len(CATEGORY_ORDER), r["id"]))
+    offers_map = coupons.active_dish_offers(conn)
+    hl = coupons.active_highlight(conn)
     items = []
     for r in rows:
-        d = dict(r)
+        d = coupons.effective_item(conn, dict(r), offers_map, hl)
         d["price_rupees"] = d["price_paise"] / 100
+        d["original_price_rupees"] = d["original_price_paise"] / 100
         d["veg"] = bool(d["veg"])
         d["available"] = bool(d["available"])
         d["img"] = photo_cdn_url(d["img"])
         items.append(d)
+    # Highlighted dish first (QR menu top), then category order.
+    items.sort(key=lambda d: (0 if d.get("highlighted") else 1,))
     return {"items": items, "gst_rate": GST_RATE_DEFAULT,
+            "highlight": hl,
             "note": "Prices exclude GST; GST added at checkout."}
 
 
@@ -330,35 +338,19 @@ def open_session(conn, table_label, token, name, phone, consent=False):
 
 # ------------------------------------------------------------------- coupon
 def _eligible_subtotal(offer_category, line_items):
-    """Discount applies only to items matching the offer category.
-    line_items: list of (menu_row, qty). Returns eligible subtotal paise."""
-    cat = (offer_category or "everything").lower()
-    total = 0
-    for item, qty in line_items:
-        name, category = item["name"].lower(), item["category"].lower()
-        if cat in ("everything", "entire menu", "all items"):
-            eligible = True
-        elif "coffee" in cat:
-            eligible = category in ("coffee", "cold & matcha") or (
-                category == "signature" and "cheesecake" not in name)
-        elif "pasta" in cat:
-            eligible = "pasta" in name
-        elif "dessert" in cat:
-            eligible = category == "bakes & desserts" or "cheesecake" in name
-        elif "breakfast" in cat:
-            eligible = name in ("butter croissant", "avocado toast",
-                                "grilled sandwich", "masala chai", "cappuccino")
-        else:
-            eligible = cat in category or cat in name
-        if eligible:
-            total += item["price_paise"] * qty
-    return total
+    """Legacy helper kept for compatibility; v2 rules live in coupons.py."""
+    rules = {"eligible_type": "all", "legacy_category": (offer_category or "").lower()}
+    if rules["legacy_category"] in ("everything", "entire menu", "all items", ""):
+        rules.pop("legacy_category")
+    return sum(i["price_paise"] * q for i, q, *_ in line_items
+               if coupons.line_is_eligible(rules, i))
 
 
 def _validate_coupon(conn, coupon_code, phone, customer_id):
     """Same rules as core.redeem_coupon (live, audience eligibility,
     per-customer limit) but returns the offer without recording yet —
     redemption is recorded inside the order transaction."""
+    coupons.ensure_coupon_schema(conn)
     code = (coupon_code or "").strip().upper()
     offer = conn.execute(
         "SELECT * FROM offers WHERE coupon_code = ?", (code,)).fetchone()
@@ -411,12 +403,18 @@ def normalize_coupon_codes(coupon_code=None, coupon_codes=None):
     return codes[0] if codes else None
 
 
-def coupon_discount(conn, code, phone, customer_id, line_items):
-    """Returns (discount_paise, offer_row_or_None, welcome_row_or_None).
-    Welcome coupon: once per phone, capped, everything eligible.
-    Owner coupons: existing offer rules. Never invents owner codes."""
+def coupon_discount_detail(conn, code, phone, customer_id, line_items):
+    """Coupon Builder v2: eligible-items-only discount, min order, cap,
+    flat/full types, item-level allocations. Welcome unchanged.
+    Returns dict(discount, allocations, offer, welcome, terms,
+    eligible_subtotal)."""
+    lines = [(i, q) for i, q, *_ in line_items]
+    subtotal = sum(i["price_paise"] * q for i, q in lines)
+    empty = {"discount_paise": 0, "allocations": [0] * len(lines),
+             "offer": None, "welcome": None, "terms": "",
+             "eligible_subtotal_paise": 0}
     if not code:
-        return 0, None, None
+        return empty
     if code.startswith("WELCOME-"):
         w = conn.execute("SELECT * FROM welcome_coupons WHERE code=?",
                          (code,)).fetchone()
@@ -426,16 +424,34 @@ def coupon_discount(conn, code, phone, customer_id, line_items):
             raise OrderError("Welcome coupon already used — it works only once.")
         if w["status"] != "issued":
             raise OrderError("Welcome coupon is reserved in another checkout.")
-        subtotal = sum(i["price_paise"] * q for i, q, *_ in line_items)
-        return min(int(w["cap_paise"]),
-                   round(subtotal * int(w["percent"]) / 100)), None, w
+        rules = {"discount_type": "percent",
+                 "discount_percent": int(w["percent"]),
+                 "max_discount_paise": int(w["cap_paise"]),
+                 "eligible_type": "all", "min_order_paise": 0}
+        discount, allocations, eligible = coupons.compute_discount(
+            rules, lines, subtotal)
+        return {"discount_paise": discount, "allocations": allocations,
+                "offer": None, "welcome": w,
+                "terms": f"{w['percent']}% off all items · up to "
+                         f"{coupons.rupees(w['cap_paise'])} (welcome)",
+                "eligible_subtotal_paise": eligible}
     offer = _validate_coupon(conn, code, phone, customer_id)
-    eligible = _eligible_subtotal(offer["category"],
-                                  [(i, q) for i, q, *_ in line_items])
-    if eligible <= 0:
-        raise OrderError(
-            f"Coupon {offer['coupon_code']} does not apply to these items.")
-    return round(eligible * offer["discount_percent"] / 100), offer, None
+    rules = coupons.rules_from_offer(offer)
+    try:
+        discount, allocations, eligible = coupons.compute_discount(
+            rules, lines, subtotal)
+    except coupons.CouponRuleError as e:
+        raise OrderError(str(e))
+    return {"discount_paise": discount, "allocations": allocations,
+            "offer": offer, "welcome": None,
+            "terms": rules.get("terms") or coupons.terms_text(rules, conn=conn),
+            "eligible_subtotal_paise": eligible}
+
+
+def coupon_discount(conn, code, phone, customer_id, line_items):
+    """Back-compat wrapper: (discount, offer, welcome)."""
+    d = coupon_discount_detail(conn, code, phone, customer_id, line_items)
+    return d["discount_paise"], d["offer"], d["welcome"]
 
 
 # -------------------------------------------------------------- wait engine
@@ -463,7 +479,9 @@ def _wait_range(estimate):
 def _order_dict(conn, order_row):
     items = conn.execute(
         """SELECT menu_item_id, name_snapshot AS name, price_paise_snapshot AS price_paise,
-                  qty, notes FROM order_items WHERE order_id = ? ORDER BY id""",
+                  list_price_paise_snapshot AS list_price_paise,
+                  discount_paise, qty, notes
+           FROM order_items WHERE order_id = ? ORDER BY id""",
         (order_row["id"],),
     ).fetchall()
     table = conn.execute("SELECT label FROM cafe_tables WHERE id = ?",
@@ -513,6 +531,8 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
         raise OrderError("Add at least one item.")
 
     line_items = []
+    _offers_map = coupons.active_dish_offers(conn)
+    _hl = coupons.active_highlight(conn)
     for entry in items:
         if not isinstance(entry, dict):
             raise OrderError("Each item must be an object with menu_item_id and qty.")
@@ -526,12 +546,18 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
             raise OrderError(f"Menu item {entry.get('menu_item_id')} not found.")
         if not item["available"]:
             raise OrderError(f"{item['name']} is sold out right now.")
-        line_items.append((item, qty, str(entry.get("notes") or "")[:200]))
+        # Dish offer price is what the bill uses; coupon applies after.
+        line_items.append((coupons.effective_item(conn, dict(item),
+                                                  _offers_map, _hl),
+                           qty, str(entry.get("notes") or "")[:200]))
 
     subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
     coupon_code = normalize_coupon_codes(coupon_code, coupon_codes)
-    discount, offer, welcome = coupon_discount(
+    _cd = coupon_discount_detail(
         conn, coupon_code, session["phone"], session["customer_id"], line_items)
+    discount, offer, welcome = (_cd["discount_paise"], _cd["offer"],
+                                _cd["welcome"])
+    allocations = _cd["allocations"]
     taxable = subtotal - discount
     gst = round(taxable * gst_rate)
     total = taxable + gst
@@ -602,12 +628,15 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
                    WHERE id=?""",
                 (cur.lastrowid, token_excess, reservation_id))
         order_id = cur.lastrowid
-        for item, qty, notes in line_items:
+        for (item, qty, notes), alloc in zip(line_items, allocations):
             conn.execute(
                 """INSERT INTO order_items
-                   (order_id, menu_item_id, name_snapshot, price_paise_snapshot, qty, notes)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (order_id, item["id"], item["name"], item["price_paise"], qty, notes),
+                   (order_id, menu_item_id, name_snapshot, price_paise_snapshot,
+                    list_price_paise_snapshot, discount_paise, qty, notes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (order_id, item["id"], item["name"], item["price_paise"],
+                 item.get("original_price_paise", item["price_paise"]),
+                 alloc, qty, notes),
             )
         conn.execute(
             """INSERT INTO payments
@@ -637,6 +666,8 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
 
     order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     d = _order_dict(conn, order)
+    d["coupon_terms"] = _cd["terms"]
+    d["eligible_subtotal_paise"] = _cd["eligible_subtotal_paise"]
     d.update(_wait_range(estimate))
     d["message"] = ("Payment successful (mock). Your order is with the kitchen."
                     if paid else

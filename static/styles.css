@@ -833,3 +833,14 @@ html[data-theme="dark"] .banner-svg{border-color:var(--line)}
   .coupon-row{gap:.45rem}
   .summary-row{font-size:.92rem}
 }
+
+/* Coupon Builder v2: theme spotlight, highlight badge, dish offer */
+.theme-spotlight{display:flex;gap:.8rem;align-items:center;margin:.6rem 0}
+.theme-spotlight img{width:64px;height:64px;object-fit:cover;border-radius:12px}
+.theme-spotlight .spot-name{font-weight:700}
+.theme-spotlight .spot-price{opacity:.9}
+.highlight-badge{display:inline-block;padding:.12rem .5rem;border:1px solid var(--caramel);
+  border-radius:999px;font-size:.72rem;font-weight:700;color:var(--caramel);margin-left:.4rem}
+.price-strike{text-decoration:line-through;opacity:.6;margin-right:.35rem}
+.offer-terms{font-weight:600}
+.theme-spotlight a{color:inherit;text-decoration:underline}

@@ -91,6 +91,49 @@
         <p class="form-msg" id="staffMsg"></p>
       </div>
 
+
+      <div class="card" data-owner-only id="couponBuilderCard">
+        <h3>Coupon Builder — your code, your rules</h3>
+        <p class="muted">Create a coupon and choose exactly where it works: all items, categories, or specific dishes. Percent, flat ₹, or full discount, with minimum order and maximum discount cap. The code is always yours — the system never invents one. One coupon per bill.</p>
+        <form id="couponPromptForm" class="ask-row">
+          <input name="prompt" placeholder="e.g. New Year 10% off Taj Spanish Iced Latte only, min order 499, max discount 150">
+          <button class="btn ghost" type="submit">Parse prompt</button>
+        </form>
+        <p class="form-msg" id="couponPromptMsg"></p>
+        <form id="couponBuilderForm">
+          <div class="row">
+            <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. NEWYEAR10" required></label>
+            <label>Title (optional) <input name="title" placeholder="auto from rules"></label>
+          </div>
+          <div data-coupon-rules="builder"></div>
+          <div class="row">
+            <label>Starts <input name="starts_on" type="date"></label>
+            <label>Ends <input name="ends_on" type="date"></label>
+            <label>Per customer limit <input name="per_customer_limit" type="number" value="1" min="1" max="100"></label>
+            <label>Total redemptions (optional) <input name="total_redemption_limit" type="number" min="1" placeholder="no cap"></label>
+          </div>
+          <button class="btn" type="submit">Publish coupon</button>
+          <p class="form-msg" id="couponBuilderMsg"></p>
+        </form>
+        <h4>Your coupons</h4>
+        <div id="couponList" class="table-wrap"><p class="muted">Loading…</p></div>
+      </div>
+
+      <div class="card" data-owner-only id="menuManagerCard">
+        <h3>Menu manager — highlight a dish, dish offers</h3>
+        <p class="muted">Highlight one dish on the homepage, menu top and QR ordering, with your own badge text — manually or by prompt. Or give a dish a direct offer price (strike-through); coupons apply after it. Every change is audit-logged.</p>
+        <form id="highlightPromptForm" class="ask-row">
+          <input name="prompt" placeholder="e.g. highlight Basque Cheesecake this weekend">
+          <button class="btn ghost" type="submit">Highlight by prompt</button>
+        </form>
+        <p class="form-msg" id="highlightMsg"></p>
+        <div id="menuManagerList" class="table-wrap"><p class="muted">Loading…</p></div>
+        <h4>Highlights</h4>
+        <div id="highlightList" class="table-wrap"></div>
+        <h4>Owner audit log</h4>
+        <div id="ownerAuditList" class="table-wrap"></div>
+      </div>
+
       <div class="card" data-owner-only>
         <h3>Festival theme by prompt</h3>
         <p class="muted">Pre-designed theme packs — Christmas, Diwali, New Year, Valentine's, Holi, Monsoon. Preview first, then activate with <strong>your</strong> coupon code. Auto-reverts after the end date.</p>
@@ -98,6 +141,8 @@
         <form id="themeForm">
           <label>Prompt <input name="prompt" value="Christmas theme lagao 24-26 Dec 25% off hot chocolate"></label>
           <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. XMAS25"></label>
+          <label>Spotlight dish (greeting card) <select name="spotlight_item_id" id="themeSpotlight"><option value="">Auto from prompt / theme pack</option></select></label>
+          <div data-coupon-rules="theme"></div>
           <div class="row">
             <button class="btn ghost" type="button" id="themePreviewBtn">Preview theme</button>
             <button class="btn" type="submit">Activate theme</button>
@@ -106,6 +151,8 @@
           <p class="form-msg" id="themeMsg"></p>
         </form>
         <div id="themePreview" class="theme-preview hidden"></div>
+        <h4>Your themes</h4>
+        <div id="themeList" class="table-wrap"></div>
       </div>
 
       <div class="card">
@@ -115,6 +162,7 @@
         <form id="deadForm" data-owner-only>
           <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. STUDY20"></label>
           <label>Discount % <input name="discount_percent" type="number" value="20" min="1" max="90"></label>
+          <div data-coupon-rules="dead"></div>
           <button class="btn" type="submit">Approve &amp; send (mock WhatsApp)</button>
           <p class="form-msg" id="deadMsg"></p>
         </form>
@@ -190,6 +238,7 @@
             <label>Per customer limit <input name="per_customer_limit" type="number" value="1" min="1" max="100"></label>
             <label>Total redemptions (optional) <input name="total_redemption_limit" type="number" min="1" placeholder="no cap"></label>
           </div>
+          <div data-coupon-rules="banner"></div>
           <div class="row">
             <button class="btn ghost" type="button" id="bannerDesignPreviewBtn">Design preview</button>
             <button class="btn" type="submit" id="bannerDesignPublishBtn" disabled>Publish to website</button>
@@ -206,8 +255,10 @@
         <form id="campaignForm">
           <label>Not visited in (days) <input name="inactive_days" type="number" value="45" min="7"></label>
           <label>Discount % <input name="discount_percent" type="number" value="20" min="1" max="90"></label>
+          <div data-coupon-rules="dead"></div>
           <label>Your coupon code (owner only) <input name="coupon_code" placeholder="e.g. COMEBACK20"></label>
           <label>Valid for (days) <input name="valid_days" type="number" value="14" min="1"></label>
+          <div data-coupon-rules="campaign"></div>
           <button class="btn" type="submit">Send mock WhatsApp campaign</button>
           <p class="form-msg" id="campaignMsg"></p>
         </form>

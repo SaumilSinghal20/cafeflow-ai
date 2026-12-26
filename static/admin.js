@@ -315,9 +315,11 @@ async function loadBannerHistory() {
         <td>${esc(b.headline)}</td><td>${esc(b.coupon_code || "—")}</td>
         <td>${esc(b.starts_on)} to ${esc(b.ends_on)}</td><td>${esc(b.status)}</td>
         <td>${b.image_kind === "gemini" ? "Gemini AI" : "pack photo"}</td>
-        <td>${b.status === "published"
-          ? `<button class="btn ghost small" data-banner-unpublish="${b.id}">Unpublish</button>`
-          : (b.coupon_code ? `<button class="btn ghost small" data-banner-rollback="${b.id}">Rollback to this</button>` : "")}
+        <td>${b.status === "deleted" ? '<span class="muted">deleted</span>' : `
+          ${b.status === "published"
+            ? `<button class="btn ghost small" data-banner-unpublish="${b.id}">Pause</button>`
+            : (b.coupon_code ? `<button class="btn ghost small" data-banner-rollback="${b.id}">Rollback to this</button>` : "")}
+          <button class="btn danger-btn small" data-banner-delete="${b.id}">Delete</button>`}
         </td></tr>`).join("")}</tbody></table>`
       : '<p class="muted">No banner versions yet — design your first above.</p>';
     document.querySelectorAll("[data-banner-unpublish]").forEach((btn) =>
@@ -325,6 +327,15 @@ async function loadBannerHistory() {
         try {
           const r = await post(`/api/owner/banners/design/${btn.dataset.bannerUnpublish}/unpublish`);
           msg($("#bannerDesignMsg"), r.message, true); loadBannerHistory();
+        } catch (e) { msg($("#bannerDesignMsg"), e.message, false); }
+      }));
+    document.querySelectorAll("[data-banner-delete]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!window.confirm("Delete this banner? It is removed from the website immediately. History and coupon stay unless you delete the coupon too.")) return;
+        try {
+          const r = await post(`/api/owner/banners/design/${btn.dataset.bannerDelete}/delete`);
+          msg($("#bannerDesignMsg"), r.message, true);
+          loadBannerHistory(); loadMenuManager();
         } catch (e) { msg($("#bannerDesignMsg"), e.message, false); }
       }));
     document.querySelectorAll("[data-banner-rollback]").forEach((btn) =>
@@ -341,6 +352,7 @@ function renderBannerPreview(b) {
   const box = $("#bannerDesignPreview");
   box.classList.remove("hidden");
   box.innerHTML = svgImg(b.svg, b.headline) +
+    (b.terms ? `<p class="rules-terms">${esc(b.terms)}</p>` : "") +
     `<p class="muted small">v${b.version} · ${esc(b.layout)} layout · ${esc(b.image_label)} · provider: ${esc(b.provider)} · live ${esc(b.starts_on)} to ${esc(b.ends_on)} if published.` +
     (b.generation_status === "pending" ? " <strong>AI image/copy generating in background…</strong>" : "") + "</p>";
 }
@@ -369,8 +381,10 @@ $("#bannerDesignPreviewBtn")?.addEventListener("click", async (ev) => {
     const b = await post("/api/owner/banners/design/preview", {
       prompt: f.prompt, coupon_code: f.coupon_code || undefined,
       per_customer_limit: Number(f.per_customer_limit || 1),
-      total_redemption_limit: f.total_redemption_limit ? Number(f.total_redemption_limit) : undefined });
+      total_redemption_limit: f.total_redemption_limit ? Number(f.total_redemption_limit) : undefined,
+      coupon_rules: collectRules("banner") });
     bannerTemplateId = b.id;
+    if (b.coupon_rules) populateRules("banner", b.coupon_rules);
     renderBannerPreview(b);
     $("#bannerDesignPublishBtn").disabled = false;
     msg($("#bannerDesignMsg"),
@@ -392,7 +406,8 @@ $("#bannerDesignForm")?.addEventListener("submit", async (e) => {
   const f = Object.fromEntries(new FormData(e.target));
   try {
     const r = await post("/api/owner/banners/design/publish",
-      { template_id: bannerTemplateId, coupon_code: f.coupon_code });
+      { template_id: bannerTemplateId, coupon_code: f.coupon_code,
+        coupon_rules: collectRules("banner") });
     msg($("#bannerDesignMsg"), r.message, true);
     loadBannerHistory(); loadDashboard();
   } catch (err) { msg($("#bannerDesignMsg"), err.message, false); }
@@ -403,6 +418,7 @@ $("#campaignForm").addEventListener("submit", async (e) => {
   const f = Object.fromEntries(new FormData(e.target));
   ["inactive_days", "discount_percent", "valid_days"].forEach((k) => f[k] = Number(f[k]));
   f.name = "We miss you at Brew & Bean";
+  f.coupon_rules = collectRules("campaign");
   try {
     const r = await post("/api/owner/campaigns", f);
     msg($("#campaignMsg"),
@@ -475,7 +491,7 @@ function renderThemePreview(p) {
   el.innerHTML = `<div class="theme-preview-inner" style="${esc(vars)}">
     <p class="eyebrow">${esc(p.label)} · ${esc(p.starts_on)} to ${esc(p.ends_on)} · effect: ${esc(p.effect)}</p>
     <h3>${esc(p.greeting)}</h3>
-    <p>${p.discount_percent ? `${p.discount_percent}% off ${esc(p.category || "everything")}` : "No offer in prompt"} · Spotlight: ${esc(p.spotlight)}</p>
+    <p>${p.terms ? esc(p.terms) : "No offer in prompt"} · Spotlight: ${esc(p.spotlight_dish?.name || p.spotlight)}</p>
     <p class="muted small">Preview only — add your coupon code and activate. Auto-reverts after ${esc(p.ends_on)}.</p></div>`;
 }
 async function loadThemePanel() {
@@ -489,7 +505,10 @@ async function loadThemePanel() {
 $("#themePreviewBtn").addEventListener("click", async () => {
   const f = Object.fromEntries(new FormData($("#themeForm")));
   try {
-    themeParsed = await post("/api/owner/theme/preview", { prompt: f.prompt });
+    themeParsed = await post("/api/owner/theme/preview", {
+      prompt: f.prompt,
+      spotlight_item_id: f.spotlight_item_id ? Number(f.spotlight_item_id) : undefined });
+    if (themeParsed.coupon_rules) populateRules("theme", themeParsed.coupon_rules);
     renderThemePreview(themeParsed);
     msg($("#themeMsg"), "Preview ready. Enter your coupon code to activate.", true);
   } catch (e) { msg($("#themeMsg"), e.message, false); }
@@ -498,16 +517,18 @@ $("#themeForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   try {
+    f.spotlight_item_id = f.spotlight_item_id ? Number(f.spotlight_item_id) : undefined;
+    f.coupon_rules = collectRules("theme");
     const r = await post("/api/owner/theme/activate", f);
-    msg($("#themeMsg"), `${r.message} Code ${r.coupon_code} is live on the website.`, true);
-    loadThemePanel(); loadDashboard();
+    msg($("#themeMsg"), `${r.message} Code ${r.coupon_code} is live on the website.${r.terms ? " " + r.terms : ""}`, true);
+    loadThemePanel(); loadThemeList(); loadDashboard();
   } catch (err) { msg($("#themeMsg"), err.message, false); }
 });
 $("#themeOffBtn").addEventListener("click", async () => {
   try {
     await post("/api/owner/theme/deactivate");
     msg($("#themeMsg"), "Theme turned off. Normal site restored.", true);
-    loadThemePanel();
+    loadThemePanel(); loadThemeList();
   } catch (e) { msg($("#themeMsg"), e.message, false); }
 });
 
@@ -528,6 +549,7 @@ $("#deadForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   f.discount_percent = Number(f.discount_percent);
+  f.coupon_rules = collectRules("dead");
   if (deadSuggestion) {
     f.category = deadSuggestion.category;
     f.weekday_name = deadSuggestion.weekday_name;
@@ -546,7 +568,7 @@ const _loadDashboard = loadDashboard;
 loadDashboard = async function () {
   await applyRole();
   await _loadDashboard();
-  loadStaffPanel(); loadThemePanel(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory(); loadPaymentsPanel();
+  loadStaffPanel(); loadThemePanel(); loadThemeList(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory(); loadPaymentsPanel(); loadMenuManager();
 };
 
 async function loadTokenSettings() {
@@ -610,3 +632,363 @@ $("#whatsappTestForm")?.addEventListener("submit", async (e) => {
     loadWhatsappPanel();
   } catch (err) { $("#whatsappMsg").textContent = err.message; }
 });
+
+/* ============ Coupon Builder v2 + menu manager + delete liberty ============ */
+let menuManagerData = null;
+const rulesDirty = {};
+
+function rulesWidgetHtml(scope) {
+  const items = (menuManagerData?.items || []);
+  const cats = (menuManagerData?.categories || []);
+  return `<fieldset class="coupon-rules" data-rules-scope="${scope}">
+    <legend>Coupon rules — where it works</legend>
+    <div class="row">
+      <label>Discount type
+        <select data-r="discount_type">
+          <option value="percent">Percent %</option>
+          <option value="flat">Flat ₹ off</option>
+          <option value="full">Full discount (free)</option>
+        </select></label>
+      <label data-rwrap="percent">Discount % <input data-r="discount_percent" type="number" min="1" max="99" value="10"></label>
+      <label data-rwrap="flat" class="hidden">Flat amount ₹ <input data-r="discount_flat_rupees" type="number" min="1" placeholder="100"></label>
+      <label>Valid on
+        <select data-r="eligible_type">
+          <option value="all">All items</option>
+          <option value="categories">Selected categories</option>
+          <option value="items">Selected dishes</option>
+        </select></label>
+    </div>
+    <div data-rwrap="categories" class="hidden">
+      <p class="muted small">Categories</p>
+      <div class="item-picker">${cats.map(c =>
+        `<label><input type="checkbox" data-r-cat="${esc(c)}"> ${esc(c)}</label>`).join("")}</div>
+    </div>
+    <div data-rwrap="items" class="hidden">
+      <label>Search dishes <input data-r="item_search" placeholder="type to filter…"></label>
+      <div class="item-picker" data-r-items>${items.map(m =>
+        `<label data-item-name="${esc(m.name.toLowerCase())}"><input type="checkbox" data-r-item="${m.id}"> ${esc(m.name)} <span class="muted">₹${m.price_rupees} · ${esc(m.category)}</span></label>`).join("")}</div>
+    </div>
+    <div class="row">
+      <label>Minimum order ₹ (0 = none) <input data-r="min_order_rupees" type="number" min="0" value="0"></label>
+      <label>Maximum discount ₹ upto (blank = no cap) <input data-r="max_discount_rupees" type="number" min="0" placeholder="no cap"></label>
+    </div>
+    <label class="full-confirm hidden" data-rwrap="full">
+      <input type="checkbox" data-r="confirm_full_discount">
+      <span>I understand full discount makes eligible items FREE for anyone with this code.</span></label>
+    <p class="rules-terms" data-r-terms></p>
+  </fieldset>`;
+}
+
+function rulesBox(scope) {
+  return document.querySelector(`[data-coupon-rules="${scope}"]`);
+}
+function renderRulesWidgets() {
+  document.querySelectorAll("[data-coupon-rules]").forEach((box) => {
+    const scope = box.dataset.couponRules;
+    if (box.dataset.rendered) return;
+    box.innerHTML = rulesWidgetHtml(scope);
+    box.dataset.rendered = "1";
+    box.addEventListener("input", () => { rulesDirty[scope] = true; syncRulesWidget(scope); });
+    box.addEventListener("change", () => { rulesDirty[scope] = true; syncRulesWidget(scope); });
+    syncRulesWidget(scope);
+  });
+  const sel = $("#themeSpotlight");
+  if (sel && menuManagerData && sel.options.length <= 1) {
+    menuManagerData.items.forEach((m) => {
+      const o = document.createElement("option");
+      o.value = m.id; o.textContent = `${m.name} — ₹${m.price_rupees}`;
+      sel.appendChild(o);
+    });
+  }
+}
+function syncRulesWidget(scope) {
+  const box = rulesBox(scope); if (!box) return;
+  const type = box.querySelector('[data-r="discount_type"]')?.value;
+  const elig = box.querySelector('[data-r="eligible_type"]')?.value;
+  box.querySelector('[data-rwrap="percent"]')?.classList.toggle("hidden", type !== "percent");
+  box.querySelector('[data-rwrap="flat"]')?.classList.toggle("hidden", type !== "flat");
+  box.querySelector('[data-rwrap="full"]')?.classList.toggle("hidden", type !== "full");
+  box.querySelector('[data-rwrap="categories"]')?.classList.toggle("hidden", elig !== "categories");
+  box.querySelector('[data-rwrap="items"]')?.classList.toggle("hidden", elig !== "items");
+  const q = (box.querySelector('[data-r="item_search"]')?.value || "").toLowerCase();
+  box.querySelectorAll("[data-item-name]").forEach((l) =>
+    l.classList.toggle("hidden", q && !l.dataset.itemName.includes(q)));
+  const terms = box.querySelector("[data-r-terms]");
+  if (terms) terms.textContent = "Customer sees: " + clientTerms(collectRules(scope, true));
+}
+function clientTerms(r) {
+  if (!r) return "";
+  const head = r.discount_type === "full" ? "Full discount (free)"
+    : r.discount_type === "flat" ? `₹${r.discount_flat_rupees || 0} off`
+    : `${r.discount_percent || 0}% off`;
+  let scope = "all items";
+  if (r.eligible_type === "categories")
+    scope = (r.eligible_categories || []).join(", ") || "selected categories";
+  if (r.eligible_type === "items") {
+    const names = (menuManagerData?.items || [])
+      .filter(m => (r.eligible_item_ids || []).includes(m.id)).map(m => m.name);
+    scope = names.join(", ") || "selected dishes";
+  }
+  let t = `${head} ${scope}`;
+  if (r.min_order_rupees) t += ` · min order ₹${r.min_order_rupees}`;
+  if (r.max_discount_rupees) t += ` · up to ₹${r.max_discount_rupees}`;
+  return t;
+}
+function collectRules(scope, always) {
+  const box = rulesBox(scope);
+  if (!box || !box.dataset.rendered) return undefined;
+  if (!always && !rulesDirty[scope]) return undefined;
+  const get = (k) => box.querySelector(`[data-r="${k}"]`);
+  const r = {
+    discount_type: get("discount_type").value,
+    discount_percent: Number(get("discount_percent").value || 0),
+    discount_flat_rupees: Number(get("discount_flat_rupees").value || 0),
+    eligible_type: get("eligible_type").value,
+    eligible_categories: [...box.querySelectorAll("[data-r-cat]:checked")]
+      .map(x => x.dataset.rCat),
+    eligible_item_ids: [...box.querySelectorAll("[data-r-item]:checked")]
+      .map(x => Number(x.dataset.rItem)),
+    min_order_rupees: Number(get("min_order_rupees").value || 0),
+    max_discount_rupees: get("max_discount_rupees").value
+      ? Number(get("max_discount_rupees").value) : null,
+    confirm_full_discount: !!get("confirm_full_discount")?.checked,
+  };
+  return r;
+}
+function populateRules(scope, rules) {
+  if (!rules) return;
+  renderRulesWidgets();
+  const box = rulesBox(scope); if (!box) return;
+  const set = (k, v) => { const el = box.querySelector(`[data-r="${k}"]`);
+    if (el && v != null) el.value = v; };
+  set("discount_type", rules.discount_type);
+  set("discount_percent", rules.discount_percent);
+  set("discount_flat_rupees",
+      rules.discount_value_paise ? rules.discount_value_paise / 100 : "");
+  set("eligible_type", rules.eligible_type);
+  set("min_order_rupees", (rules.min_order_paise || 0) / 100);
+  set("max_discount_rupees",
+      rules.max_discount_paise ? rules.max_discount_paise / 100 : "");
+  box.querySelectorAll("[data-r-cat]").forEach((x) =>
+    x.checked = (rules.eligible_categories || []).includes(x.dataset.rCat));
+  box.querySelectorAll("[data-r-item]").forEach((x) =>
+    x.checked = (rules.eligible_item_ids || []).includes(Number(x.dataset.rItem)));
+  const confirm = box.querySelector('[data-r="confirm_full_discount"]');
+  if (confirm) confirm.checked = false;  // owner must re-confirm full discount
+  rulesDirty[scope] = true;
+  syncRulesWidget(scope);
+}
+
+function confirmAction(text) {
+  return window.confirm(text);
+}
+
+async function loadMenuManager() {
+  if (staffRole !== "owner" && staffRole !== "manager") return;
+  try {
+    menuManagerData = await api("/api/owner/menu-manager");
+  } catch { return; }
+  renderRulesWidgets();
+  renderCouponList();
+  renderMenuManager();
+  renderHighlightList();
+  renderAuditList();
+}
+function renderCouponList() {
+  const box = $("#couponList"); if (!box || !menuManagerData) return;
+  const offers = menuManagerData.offers || [];
+  box.innerHTML = offers.length ? `<table><thead><tr><th>Code</th><th>Terms</th>
+    <th>Status</th><th>Valid</th><th>Actions</th></tr></thead><tbody>` +
+    offers.map((o) => `<tr>
+      <td><strong>${esc(o.coupon_code)}</strong></td>
+      <td>${esc(o.terms || o.title)}</td>
+      <td>${esc(o.live_status || o.status)}</td>
+      <td>${esc(o.starts_on)} → ${esc(o.ends_on)}</td>
+      <td>${o.status === "deleted" ? '<span class="muted">deleted</span>' : `
+        ${o.status === "paused"
+          ? `<button class="btn ghost small" data-coupon-resume="${o.id}">Resume</button>`
+          : `<button class="btn ghost small" data-coupon-pause="${o.id}">Pause</button>`}
+        <button class="btn danger-btn small" data-coupon-delete="${o.id}"
+          data-code="${esc(o.coupon_code)}">Delete</button>`}
+      </td></tr>`).join("") + "</tbody></table>"
+    : '<p class="muted">No coupons yet.</p>';
+  box.querySelectorAll("[data-coupon-delete]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!confirmAction(`Delete coupon ${b.dataset.code}? It stops working at checkout immediately. Past orders/redemptions stay.`)) return;
+      try { const r = await post(`/api/owner/coupons/${b.dataset.couponDelete}/delete`);
+        msg($("#couponBuilderMsg"), r.message, true); loadMenuManager(); loadDashboard();
+      } catch (e) { msg($("#couponBuilderMsg"), e.message, false); }
+    }));
+  box.querySelectorAll("[data-coupon-pause]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try { await post(`/api/owner/coupons/${b.dataset.couponPause}/pause`);
+        loadMenuManager(); } catch (e) { msg($("#couponBuilderMsg"), e.message, false); }
+    }));
+  box.querySelectorAll("[data-coupon-resume]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try { await post(`/api/owner/coupons/${b.dataset.couponResume}/resume`);
+        loadMenuManager(); } catch (e) { msg($("#couponBuilderMsg"), e.message, false); }
+    }));
+}
+function renderMenuManager() {
+  const box = $("#menuManagerList"); if (!box || !menuManagerData) return;
+  box.innerHTML = menuManagerData.items.map((m) => `
+    <div class="menu-mgr-row">
+      <div><strong>${esc(m.name)}</strong>
+        ${m.highlighted ? `<span class="badge-pill">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}
+        <br><span class="muted">${esc(m.category)} · </span>
+        ${m.offer_price_paise
+          ? `<span class="strike">₹${m.original_price_rupees}</span> <strong>₹${m.price_rupees}</strong> <span class="muted">dish offer</span>`
+          : `<strong>₹${m.price_rupees}</strong>`}
+      </div>
+      <div class="actions">
+        <input type="text" placeholder="Badge text" data-badge-for="${m.id}" value="Owner's pick" style="width:130px">
+        <button class="btn ghost small" data-highlight="${m.id}">Highlight</button>
+        <input type="number" placeholder="Offer ₹" data-offer-price="${m.id}" min="1">
+        <button class="btn ghost small" data-dish-offer="${m.id}">Set dish offer</button>
+      </div>
+    </div>`).join("");
+  box.querySelectorAll("[data-highlight]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const id = b.dataset.highlight;
+      const badge = box.querySelector(`[data-badge-for="${id}"]`)?.value;
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const end = new Date(Date.now() + 6 * 864e5)
+        .toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      try {
+        const r = await post("/api/owner/highlights", {
+          menu_item_id: Number(id), badge_text: badge,
+          starts_on: today, ends_on: end });
+        msg($("#highlightMsg"),
+          `${r.item_name} highlighted (${r.badge_text}) till ${r.ends_on}.`, true);
+        loadMenuManager();
+      } catch (e) { msg($("#highlightMsg"), e.message, false); }
+    }));
+  box.querySelectorAll("[data-dish-offer]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const id = b.dataset.dishOffer;
+      const price = box.querySelector(`[data-offer-price="${id}"]`)?.value;
+      if (!price) { msg($("#highlightMsg"), "Enter an offer price in ₹.", false); return; }
+      const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const end = new Date(Date.now() + 6 * 864e5)
+        .toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      try {
+        const r = await post("/api/owner/dish-offers", {
+          menu_item_id: Number(id), offer_price_rupees: Number(price),
+          starts_on: today, ends_on: end });
+        msg($("#highlightMsg"),
+          `${r.item_name}: ₹${r.original_price_paise / 100} → ₹${r.offer_price_paise / 100} till ${r.ends_on}.`, true);
+        loadMenuManager();
+      } catch (e) { msg($("#highlightMsg"), e.message, false); }
+    }));
+}
+function renderHighlightList() {
+  const box = $("#highlightList"); if (!box || !menuManagerData) return;
+  const rows = menuManagerData.highlights || [];
+  box.innerHTML = rows.length ? rows.map((h) => `
+    <div class="menu-mgr-row"><div><strong>${esc(h.item_name || "")}</strong>
+      <span class="badge-pill">${esc(h.badge_text)}</span>
+      <span class="muted">${esc(h.starts_on)} → ${esc(h.ends_on)} · ${h.live ? "live" : esc(h.status)}</span></div>
+      ${h.status === "active"
+        ? `<button class="btn ghost small" data-highlight-off="${h.id}">Turn off</button>` : ""}
+    </div>`).join("")
+    : '<p class="muted">No highlights yet.</p>';
+  box.querySelectorAll("[data-highlight-off]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try { await post(`/api/owner/highlights/${b.dataset.highlightOff}/off`);
+        loadMenuManager(); } catch (e) { msg($("#highlightMsg"), e.message, false); }
+    }));
+}
+function renderAuditList() {
+  const box = $("#ownerAuditList"); if (!box || !menuManagerData) return;
+  const rows = menuManagerData.owner_audit || [];
+  box.innerHTML = rows.length ? `<table><thead><tr><th>When</th><th>Who</th>
+    <th>Action</th><th>What</th></tr></thead><tbody>` +
+    rows.map((a) => `<tr><td>${esc(a.created_at)}</td>
+      <td>${esc(a.staff_username || "")} (${esc(a.staff_role || "")})</td>
+      <td>${esc(a.action)}</td>
+      <td>${esc(a.entity_type)}: ${esc(a.entity_label || "")}</td></tr>`).join("")
+    + "</tbody></table>"
+    : '<p class="muted">No owner actions logged yet.</p>';
+}
+
+$("#couponPromptForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const prompt = new FormData(e.target).get("prompt");
+  try {
+    const p = await post("/api/owner/coupons/parse", { prompt });
+    populateRules("builder", p);
+    if (p.starts_on) $("#couponBuilderForm").starts_on.value = p.starts_on;
+    if (p.ends_on) $("#couponBuilderForm").ends_on.value = p.ends_on;
+    msg($("#couponPromptMsg"),
+      `Parsed (${p.parser}): ${p.terms}. Edit anything, add YOUR code, publish.` +
+      (p.needs_full_discount_confirm
+        ? " Full discount — tick the safety confirmation." : ""), true);
+  } catch (err) { msg($("#couponPromptMsg"), err.message, false); }
+});
+$("#couponBuilderForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  try {
+    const r = await post("/api/owner/coupons", {
+      coupon_code: f.coupon_code, title: f.title || undefined,
+      starts_on: f.starts_on || undefined, ends_on: f.ends_on || undefined,
+      per_customer_limit: Number(f.per_customer_limit || 1),
+      total_redemption_limit: f.total_redemption_limit
+        ? Number(f.total_redemption_limit) : undefined,
+      coupon_rules: collectRules("builder", true) });
+    msg($("#couponBuilderMsg"),
+      `Coupon ${r.coupon_code} live: ${r.terms} (${r.starts_on} → ${r.ends_on}).`, true);
+    loadMenuManager(); loadDashboard();
+  } catch (err) { msg($("#couponBuilderMsg"), err.message, false); }
+});
+$("#highlightPromptForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const prompt = new FormData(e.target).get("prompt");
+  try {
+    const p = await post("/api/owner/highlights/parse", { prompt });
+    if (!confirmAction(`Highlight ${p.item_name} (${p.badge_text}) ${p.starts_on} → ${p.ends_on}?`)) return;
+    const r = await post("/api/owner/highlights", p);
+    msg($("#highlightMsg"),
+      `${r.item_name} highlighted (${r.badge_text}) till ${r.ends_on}.`, true);
+    loadMenuManager();
+  } catch (err) { msg($("#highlightMsg"), err.message, false); }
+});
+
+async function loadThemeList() {
+  const box = $("#themeList"); if (!box) return;
+  try {
+    const { themes } = await api("/api/owner/themes");
+    box.innerHTML = themes.length ? themes.map((t) => `
+      <div class="menu-mgr-row"><div><strong>${esc(t.label)}</strong>
+        <span class="muted">${esc(t.starts_on)} → ${esc(t.ends_on)} · ${esc(t.status)} · code ${esc(t.coupon_code || "")}</span></div>
+        <div class="actions">
+        ${t.status === "active"
+          ? `<button class="btn ghost small" data-theme-pause="${t.id}">Pause</button>`
+          : t.status !== "deleted"
+            ? `<button class="btn ghost small" data-theme-resume="${t.id}">Resume</button>` : ""}
+        ${t.status !== "deleted"
+          ? `<button class="btn danger-btn small" data-theme-delete="${t.id}" data-label="${esc(t.label)}">Delete</button>`
+          : '<span class="muted">deleted</span>'}
+        </div></div>`).join("")
+      : '<p class="muted">No themes yet.</p>';
+    box.querySelectorAll("[data-theme-delete]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        if (!confirmAction(`Delete ${b.dataset.label} theme? If active, the website reverts to normal immediately.`)) return;
+        try { const r = await post(`/api/owner/themes/${b.dataset.themeDelete}/delete`);
+          msg($("#themeMsg"), r.message, true);
+          loadThemeList(); loadThemePanel(); loadMenuManager();
+        } catch (e) { msg($("#themeMsg"), e.message, false); }
+      }));
+    box.querySelectorAll("[data-theme-pause]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try { await post(`/api/owner/themes/${b.dataset.themePause}/pause`);
+          loadThemeList(); loadThemePanel(); } catch (e) { msg($("#themeMsg"), e.message, false); }
+      }));
+    box.querySelectorAll("[data-theme-resume]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try { await post(`/api/owner/themes/${b.dataset.themeResume}/resume`);
+          loadThemeList(); loadThemePanel(); } catch (e) { msg($("#themeMsg"), e.message, false); }
+      }));
+  } catch { /* owner/manager only */ }
+}

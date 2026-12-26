@@ -59,9 +59,18 @@ demo instead):
   auto-expire, version history/unpublish/rollback), inactive-customer
   win-back, Dead-Hours Filler, festival theme packs by prompt, staff
   roles, printable table QRs
-- **Owner-only coupons** — the system never invents a coupon code;
-  publishing an offer/banner/campaign without an owner-entered code is
-  blocked in code
+- **Owner-only coupons + Coupon Builder v2** — the system never invents
+  a coupon code; publishing without an owner-entered code is blocked in
+  code. Every coupon (manual/banner/theme/Dead-Hours/campaign) configures
+  valid-on (all items / categories / specific dishes), percent / flat ₹ /
+  full discount (safety confirm), minimum order, maximum discount cap,
+  dates and limits; server applies it to the eligible subtotal only with
+  per-item bill allocation. AI prompts parse rules for owner edit.
+  Festival greeting carries a spotlight dish card; owner can highlight a
+  dish (homepage signature + menu/QR top) or set a direct dish-offer
+  price (strike-through, coupon applies after). Owner liberty: delete /
+  pause / resume / edit coupons, banners and themes (soft-delete, audit
+  log, history preserved, manager view-only)
 
 ## Tech stack
 

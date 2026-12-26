@@ -238,7 +238,8 @@ function addButton(item) {
 }
 function renderMenu() {
   $("#menuRail").innerHTML = CHAPTERS.map((ch, ci) => {
-    const items = MENU.filter((m) => m.category === ch.category);
+    const items = MENU.filter((m) => m.category === ch.category)
+      .sort((a, b) => (b.highlighted ? 1 : 0) - (a.highlighted ? 1 : 0));
     if (!items.length) return "";
     return `<article class="chapter" data-chapter="${esc(ch.category)}">
       <figure class="chapter-photo"><img src="${ch.img}" alt="${esc(ch.alt)}" loading="lazy">
@@ -248,9 +249,9 @@ function renderMenu() {
         <h3>${esc(ch.title)}</h3>
         <p class="chapter-intro">${esc(ch.intro)}</p>
         ${items.map((m) => `<div class="menu-row">
-          <div><h4>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}${m.tag ? ` <span class="notes">· ${esc(m.tag)}</span>` : ""}</h4>
+          <div><h4>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}${m.tag ? ` <span class="notes">· ${esc(m.tag)}</span>` : ""}</h4>
           <p>${esc(m.desc || "")}</p><p class="notes">${esc(menuNote(m))}</p></div>
-          <span class="menu-price">₹${m.price}</span>${addButton(m.item)}
+          <span class="menu-price">${m.offer_price_paise ? `<span class="price-strike">₹${m.original_price}</span>` : ""}₹${m.price}</span>${addButton(m.item)}
         </div>`).join("")}
       </div></article>`;
   }).join("");
@@ -295,6 +296,26 @@ function updateRailProgress() {
   bar.style.marginLeft = (ratio * (100 - width)) + "%";
 }
 
+/* Dish highlight: owner-picked dish takes the signature section. */
+function renderHighlightSignature(hl) {
+  if (!hl || !hl.item) return;
+  const it = hl.item;
+  const img = $("#sigImg");
+  if (img && it.img) { img.src = photoFor(it.img); img.alt = it.name; }
+  const eyebrow = $("#sigEyebrow");
+  if (eyebrow) eyebrow.textContent = `03 · ${hl.badge_text || "Owner's pick"}`;
+  const title = $("#sigTitle");
+  if (title) title.textContent = it.name;
+  const desc = $("#sigDesc");
+  if (desc && it.description) desc.textContent = it.description;
+  const price = $("#sigPrice");
+  if (price) price.innerHTML = it.offer_price_paise
+    ? `<span class="price-strike">₹${it.original_price_rupees}</span>₹${it.price_rupees}`
+    : `₹${it.price_rupees}`;
+  const add = $("#sigAdd");
+  if (add) { add.dataset.add = it.name; add._bound = false; bindAddButtons(); }
+}
+
 /* ------------------------------------------------------------ data loading */
 async function loadCafe() {
   $("#menuRail").innerHTML = '<div class="shimmer"></div><div class="shimmer"></div>';
@@ -310,6 +331,8 @@ async function loadCafe() {
     return;
   }
   MENU = data.menu.map((m) => ({ ...m, img: photoFor(m.img) }));
+  window._highlight = data.highlight || null;
+  renderHighlightSignature(data.highlight);
   renderMenu();
   renderOffers(data.offers);
   $("#timeSelect").innerHTML = data.time_slots.map((t) => `<option>${t}</option>`).join("");
@@ -473,7 +496,7 @@ function renderPreorderMenu() {
     <p class="preorder-cat">${esc(cat)}</p>
     ${preorderMenu.filter((m) => (m.category || "Menu") === cat).map((m) => `
       <div class="preorder-row">
-        <span class="preorder-name">${esc(m.name)}<small>${money(m.price_paise)}</small></span>
+        <span class="preorder-name">${esc(m.name)}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}<small>${m.offer_price_paise ? `<span class="price-strike">${money(m.original_price_paise)}</span>` : ""}${money(m.price_paise)}</small></span>
         <span class="qty-stepper">
           <button type="button" data-pre-dec="${m.id}" aria-label="Remove one ${esc(m.name)}">−</button>
           <span data-pre-qty="${m.id}">${preorderCart.get(m.id) || 0}</span>
@@ -592,16 +615,17 @@ function renderOffers(offers) {
   window._offers = offers || [];
   $("#offersGrid").innerHTML = offers.length ? offers.map((o) =>
     `<div class="offer-row"><h3>${esc(o.title)}</h3>
+     ${o.terms ? `<p class="offer-terms">${esc(o.terms)}</p>` : ""}
      <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
      <button type="button" class="copy-btn" data-copy="${esc(o.coupon_code)}">Copy code</button></div>
-     <small>Valid till ${esc(humanDate(o.ends_on))} · code set by the owner, never by the system</small></div>`).join("")
+     <small>Valid till ${esc(humanDate(o.ends_on))} · one coupon per bill · code set by the owner, never by the system</small></div>`).join("")
     : `<div class="offer-row"><h3>No live offers right now.</h3><small>The Spanish latte is still here.</small></div>`;
   document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(`Code ${b.dataset.copy} copied`); }
     catch { toast(`Your code is ${b.dataset.copy}`); }
   }));
   $("#heroOffer").textContent = offers.length
-    ? `${offers[0].title} — code ${offers[0].coupon_code} (till ${humanDate(offers[0].ends_on)})`
+    ? `${offers[0].terms || offers[0].title} — code ${offers[0].coupon_code} (till ${humanDate(offers[0].ends_on)})`
     : "Fresh coffee, warm croissants, quiet corners.";
 }
 function istNowMinutes() {
@@ -1348,9 +1372,20 @@ refreshCustomer();
     const g = $("#themeGreeting");
     if (g) {
       g.textContent = theme.greeting +
-        (theme.discount_percent
-          ? ` · ${theme.discount_percent}% off with code ${theme.coupon_code}` : "");
+        (theme.terms
+          ? ` · ${theme.terms} with code ${theme.coupon_code}`
+          : theme.discount_percent
+            ? ` · ${theme.discount_percent}% off with code ${theme.coupon_code}` : "");
       g.classList.remove("hidden");
+    }
+    const spot = $("#themeSpotlight");
+    if (spot && theme.spotlight_dish) {
+      const d = theme.spotlight_dish;
+      spot.innerHTML = `${d.img ? `<img src="${esc(photoFor(d.img))}" alt="${esc(d.name)}">` : ""}
+        <div><div class="spot-name">${esc(theme.label)} spotlight · ${esc(d.name)}</div>
+        <div class="spot-price">${d.offer_price_paise ? `<span class="price-strike">₹${d.original_price_rupees}</span>` : ""}₹${d.price_rupees}
+        · <a href="#reserve">Reserve &amp; pre-order</a></div></div>`;
+      spot.classList.remove("hidden");
     }
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const canvas = $("#themeEffect");

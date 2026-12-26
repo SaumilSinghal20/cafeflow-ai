@@ -160,12 +160,13 @@ function setQty(id, qty) {
 }
 
 function renderMenu(cat) {
-  const items = menuItems.filter((m) => cat === "All" || m.category === cat);
+  const items = menuItems.filter((m) => cat === "All" || m.category === cat)
+    .sort((a, b) => (b.highlighted ? 1 : 0) - (a.highlighted ? 1 : 0));
   $("#menuList").innerHTML = items.map((m) => `
     <article class="order-item">
       <img src="${esc(m.img)}" alt="${esc(m.name)}" loading="lazy">
       <div>
-        <h3>${m.veg ? '<span class="veg-dot" title="Vegetarian"></span>' : ""}${esc(m.name)}</h3>
+        <h3>${m.veg ? '<span class="veg-dot" title="Vegetarian"></span>' : ""}${esc(m.name)}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}</h3>
         <p class="desc">${esc(m.description || "")}</p>
         <p class="meta">${esc(m.category)} · about ${m.prep_time_min} min${m.tag ? " · " + esc(m.tag) : ""}</p>
         <input class="note-input ${qtyOf(m.id) ? "" : "hidden"}" data-note-for="${m.id}"
@@ -173,7 +174,7 @@ function renderMenu(cat) {
                value="${esc((cart.get(m.id) || {}).notes || "")}" maxlength="200">
       </div>
       <div class="item-side">
-        <p class="price">${rupees(m.price_paise)}</p>
+        <p class="price">${m.offer_price_paise ? `<span class="price-strike">${rupees(m.original_price_paise)}</span>` : ""}${rupees(m.price_paise)}</p>
         <div class="qty-ctrl">
           <button type="button" data-dec="${m.id}" aria-label="Remove one ${esc(m.name)}">−</button>
           <span class="qty" data-qty-for="${m.id}">${qtyOf(m.id)}</span>
@@ -348,8 +349,8 @@ function renderStatus(o) {
   $("#statusEyebrow").textContent =
     `Order #${o.id} · ${o.payment_status === "paid" ? "Paid" : "Pay at counter"}`;
   $("#statusBill").innerHTML = `
-    ${o.items.map((i) => `<div class="bill-row"><span>${i.qty} × ${esc(i.name)}${i.notes ? ` <span class="muted">(${esc(i.notes)})</span>` : ""}</span>
-      <span>${rupees(i.price_paise * i.qty)}</span></div>`).join("")}
+    ${o.items.map((i) => `<div class="bill-row"><span>${i.qty} × ${esc(i.name)}${i.notes ? ` <span class="muted">(${esc(i.notes)})</span>` : ""}${i.list_price_paise && i.list_price_paise > i.price_paise ? ` <span class="muted">(dish offer, was ${rupees(i.list_price_paise)})</span>` : ""}</span>
+      <span>${rupees(i.price_paise * i.qty)}${i.discount_paise ? `<br><small class="muted">coupon −${rupees(i.discount_paise)}</small>` : ""}</span></div>`).join("")}
     <div class="bill-row"><span class="muted">Subtotal</span><span>${rupees(o.subtotal_paise)}</span></div>
     ${o.discount_paise ? `<div class="bill-row"><span class="muted">Coupon ${esc(o.coupon_code || (o.coupon_codes || [])[0] || "")}</span><span>−${rupees(o.discount_paise)}</span></div>` : ""}
     <div class="bill-row"><span class="muted">GST</span><span>${rupees(o.gst_paise)}</span></div>

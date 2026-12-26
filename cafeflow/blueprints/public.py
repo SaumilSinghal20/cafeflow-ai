@@ -68,7 +68,42 @@ def health():
 @bp.get("/api/cafe")
 def cafe():
     db = get_db()
-    return jsonify({"cafe": core.CAFE_INFO, "menu": core.MENU,
+    import coupons as coupon_svc
+    import orders as order_svc
+    coupon_svc.ensure_coupon_schema(db)
+    hl = coupon_svc.active_highlight(db)
+    offers_map = coupon_svc.active_dish_offers(db)
+    db_items = {m["name"]: m for m in coupon_svc.menu_items(db)}
+    menu = []
+    for m in core.MENU:
+        row = db_items.get(m["item"])
+        d = dict(m)
+        if row:
+            eff = coupon_svc.effective_item(db, row, offers_map, hl)
+            d.update({"id": eff["id"],
+                      "price": eff["price_paise"] / 100,
+                      "price_paise": eff["price_paise"],
+                      "original_price": eff["original_price_paise"] / 100,
+                      "original_price_paise": eff["original_price_paise"],
+                      "offer_price_paise": eff["offer_price_paise"],
+                      "highlighted": eff["highlighted"],
+                      "highlight_badge": eff["highlight_badge"]})
+        menu.append(d)
+    # Highlighted dish first in its chapter listing order overall.
+    menu.sort(key=lambda d: (0 if d.get("highlighted") else 1,))
+    highlight = None
+    if hl:
+        highlight = dict(hl)
+        if highlight.get("item"):
+            highlight["item"] = dict(highlight["item"])
+            highlight["item"]["img"] = order_svc.photo_cdn_url(
+                highlight["item"].get("img"))
+            highlight["item"]["price_rupees"] = \
+                highlight["item"]["price_paise"] / 100
+            highlight["item"]["original_price_rupees"] = \
+                highlight["item"]["original_price_paise"] / 100
+    return jsonify({"cafe": core.CAFE_INFO, "menu": menu,
+                    "highlight": highlight,
                     "booking_policy": {
                         "window_days": core.BOOKING_WINDOW_DAYS,
                         "token_small_paise": int(core.get_setting(db, "token_small_paise")),

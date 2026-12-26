@@ -85,6 +85,8 @@ def _ensure_database(app):
         theme_svc.ensure_theme_schema(conn)
         payment_svc.ensure_payment_schema(conn)
         banner_designer.ensure_banner_schema(conn)
+        import coupons as coupon_svc
+        coupon_svc.ensure_coupon_schema(conn)
         data_assistant.ensure_assistant_schema(conn)
     finally:
         conn.close()

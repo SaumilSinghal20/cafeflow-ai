@@ -28,6 +28,7 @@ from datetime import timedelta
 
 import ai_providers
 import core
+import coupons
 import themes
 
 SCHEMA = """
@@ -104,10 +105,7 @@ def ensure_banner_schema(conn):
         if cols and col not in cols:
             conn.execute(f"ALTER TABLE banner_templates ADD COLUMN {col} {ddl}")
     # Total redemption cap on offers (additive migration).
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(offers)")]
-    if cols and "total_redemption_limit" not in cols:
-        conn.execute(
-            "ALTER TABLE offers ADD COLUMN total_redemption_limit INTEGER")
+    coupons.ensure_coupon_schema(conn)
     conn.commit()
 
 
@@ -116,7 +114,7 @@ def _clean_text(text, max_len):
     return text[:max_len].strip()
 
 
-def parse_banner_prompt(prompt):
+def parse_banner_prompt(prompt, conn=None, settings=None):
     """Rule-based template parse. Never extracts/invents a coupon code —
     even if the prompt mentions one, the owner must enter it separately."""
     text = (prompt or "").strip()
@@ -165,6 +163,15 @@ def parse_banner_prompt(prompt):
             starts, ends = parsed_offer["starts_on"], parsed_offer["ends_on"]
         except ValueError:
             pass
+    # Coupon Builder v2 rules (dishes/min/cap/flat/full) from prompt.
+    rules, parser = coupons.parse_prompt_rules(
+        text, conn=conn, settings=settings)
+    if rules:
+        discount = rules["discount_percent"]
+        category = (", ".join(rules["eligible_categories"])
+                    if rules["eligible_type"] == "categories"
+                    else "selected dishes"
+                    if rules["eligible_type"] == "items" else "everything")
     if starts is None:
         s, e = themes._parse_dates(text, pack)
         starts, ends = s.isoformat(), e.isoformat()
@@ -190,7 +197,9 @@ def parse_banner_prompt(prompt):
     if m:
         subheadline = _clean_text(m.group(1), 90)
     if not subheadline:
-        if discount:
+        if rules:
+            subheadline = f"{rules['terms']} — show the code at billing"
+        elif discount:
             subheadline = f"{discount}% off {category} — show the code at billing"
         elif pack:
             subheadline = themes.PACKS[pack]["spotlight"]
@@ -211,7 +220,9 @@ def parse_banner_prompt(prompt):
                     "ink": palette[2], "accent": palette[3]},
         "headline": headline, "subheadline": subheadline,
         "greeting": greeting, "discount_percent": discount,
-        "category": category, "starts_on": starts, "ends_on": ends,
+        "category": category, "coupon_rules": rules,
+        "terms": rules["terms"] if rules else "", "parser": parser,
+        "starts_on": starts, "ends_on": ends,
         "image_kind": "pack_photo", "image_url": PHOTOS[photo_key],
         "provider": "rules+pack",
         "needs_coupon_code": True,
@@ -321,6 +332,11 @@ def _wrap_svg(text, x, y, size, fill):
 def _row_dict(row):
     d = dict(row)
     d["palette"] = json.loads(d["palette"])
+    try:
+        d["coupon_rules"] = json.loads(d.get("coupon_rules") or "{}") or None
+    except Exception:
+        d["coupon_rules"] = None
+    d["terms"] = (d["coupon_rules"] or {}).get("terms", "")
     d["svg"] = render_svg(d)
     return d
 
@@ -408,14 +424,21 @@ def _enrich_async(db_path, template_id, parsed, settings, use_gemini):
 
 def design_preview(conn, prompt, coupon_code=None, per_customer_limit=1,
                    total_redemption_limit=None, created_by="owner",
-                   settings=None, use_gemini=True, async_enrich=True):
+                   settings=None, use_gemini=True, async_enrich=True,
+                   rules_override=None):
     """INSTANT preview: rule-based template + pack photo returned in
     milliseconds as a DRAFT version. Groq copy / Gemini image enrich in
     the background (poll generation_status); identical prompts hit the
     cache. Coupon optional here; publish enforces it."""
     started = time.perf_counter()
     ensure_banner_schema(conn)
-    parsed = parse_banner_prompt(prompt)
+    parsed = parse_banner_prompt(prompt, conn=conn, settings=settings)
+    if rules_override:
+        parsed["coupon_rules"] = coupons.normalize_rules(
+            {**(parsed.get("coupon_rules") or {}), **rules_override},
+            conn=conn)
+        parsed["discount_percent"] = parsed["coupon_rules"]["discount_percent"]
+        parsed["terms"] = parsed["coupon_rules"]["terms"]
     code = core._require_owner_coupon(coupon_code) if coupon_code else None
     per_limit = max(1, min(int(per_customer_limit or 1), 100))
     total_limit = (max(1, int(total_redemption_limit))
@@ -431,8 +454,8 @@ def design_preview(conn, prompt, coupon_code=None, per_customer_limit=1,
             palette, image_kind, image_url, provider, discount_percent,
             category, coupon_code, starts_on, ends_on, per_customer_limit,
             total_redemption_limit, status, generation_status, prompt_hash,
-            created_by, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?)""",
+            created_by, created_at, coupon_rules)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?)""",
         (version, parsed["prompt"], parsed["headline"],
          parsed["subheadline"], parsed["greeting"], parsed["layout"],
          parsed["pack"], json.dumps(parsed["palette"]),
@@ -440,7 +463,8 @@ def design_preview(conn, prompt, coupon_code=None, per_customer_limit=1,
          parsed["discount_percent"], parsed["category"], code,
          parsed["starts_on"], parsed["ends_on"], per_limit, total_limit,
          "pending" if wants_ai else "ready", _prompt_hash(prompt),
-         created_by, core._now()))
+         created_by, core._now(),
+         json.dumps(parsed.get("coupon_rules") or {})))
     conn.commit()
     template_id = cur.lastrowid
     if wants_ai:
@@ -482,10 +506,33 @@ def wait_generation(conn, template_id, timeout=10):
     return generation_status(conn, template_id)
 
 
-def _publish_row(conn, row, coupon_code=None):
+def _publish_row(conn, row, coupon_code=None, rules_override=None):
     """Shared publish/rollback: ensure offer exists, mark published."""
     code = core._require_owner_coupon(coupon_code or row["coupon_code"])
-    if not row["discount_percent"]:
+    stored_rules = {}
+    try:
+        stored_rules = json.loads(row["coupon_rules"] or "{}")
+    except Exception:
+        stored_rules = {}
+    if rules_override or stored_rules:
+        base = {**stored_rules, **(rules_override or {})}
+        if base.get("needs_full_discount_confirm") and not (
+                rules_override and rules_override.get("confirm_full_discount")):
+            raise BannerError(
+                "Full discount makes eligible items free. Confirm it in "
+                "the coupon builder before publishing.")
+        rules = coupons.normalize_rules(base, conn=conn)
+    elif row["discount_percent"]:
+        rules = coupons.normalize_rules(
+            {"discount_type": "percent",
+             "discount_percent": row["discount_percent"]}, conn=conn)
+        # Legacy category scope preserved (all coffees/desserts/...) via
+        # the offers.category column + rules_from_offer legacy handling.
+        if row["category"] and row["category"] != "everything":
+            rules["legacy_category"] = row["category"].lower()
+            rules["terms"] = (f"{row['discount_percent']}% off "
+                              f"{row['category']}")
+    else:
         raise BannerError(
             "This banner has no discount in its prompt (e.g. '20% off "
             "desserts'). Add one before publishing so the coupon works.")
@@ -500,45 +547,39 @@ def _publish_row(conn, row, coupon_code=None):
         # Rollback of an expired banner: revive for 7 days from today.
         starts = core.today().isoformat()
         ends = (core.today() + timedelta(days=6)).isoformat()
-    title = f"{row['headline']} — {row['discount_percent']}% OFF"
+    title = f"{row['headline']} — {rules['terms']}"
     if offer_id and existing:
-        conn.execute(
-            """UPDATE offers SET title=?, discount_percent=?, category=?,
-                   status='published', starts_on=?, ends_on=?,
-                   per_customer_limit=?, total_redemption_limit=?,
-                   banner_prompt=? WHERE id=?""",
-            (title, row["discount_percent"], row["category"] or "everything",
-             starts, ends, row["per_customer_limit"],
-             row["total_redemption_limit"], row["prompt"], offer_id))
+        coupons.update_offer_rules(
+            conn, offer_id, title, rules, starts, ends,
+            row["per_customer_limit"], row["total_redemption_limit"],
+            banner_prompt=row["prompt"],
+            category=rules.get("legacy_category"))
     else:
-        cur = conn.execute(
-            """INSERT INTO offers
-               (title, discount_percent, category, coupon_code, audience,
-                status, starts_on, ends_on, per_customer_limit,
-                total_redemption_limit, banner_prompt, created_at)
-               VALUES (?, ?, ?, ?, 'public', 'published', ?, ?, ?, ?, ?, ?)""",
-            (title, row["discount_percent"], row["category"] or "everything",
-             code, starts, ends, row["per_customer_limit"],
-             row["total_redemption_limit"], row["prompt"], core._now()))
-        offer_id = cur.lastrowid
+        offer_id = coupons.insert_offer(
+            conn, title, code, rules, "public", starts, ends,
+            row["per_customer_limit"], row["total_redemption_limit"],
+            banner_prompt=row["prompt"],
+            category=rules.get("legacy_category"))
     conn.execute(
         """UPDATE banner_templates
            SET status='published', coupon_code=?, offer_id=?, starts_on=?,
-               ends_on=?, published_at=? WHERE id=?""",
-        (code, offer_id, starts, ends, core._now(), row["id"]))
+               ends_on=?, published_at=?, coupon_rules=?,
+               discount_percent=? WHERE id=?""",
+        (code, offer_id, starts, ends, core._now(),
+         json.dumps(rules), rules["discount_percent"], row["id"]))
     conn.commit()
     return _row_dict(conn.execute(
         "SELECT * FROM banner_templates WHERE id = ?",
         (row["id"],)).fetchone())
 
 
-def publish_banner(conn, template_id, coupon_code=None):
+def publish_banner(conn, template_id, coupon_code=None, rules_override=None):
     ensure_banner_schema(conn)
     row = conn.execute("SELECT * FROM banner_templates WHERE id = ?",
                        (template_id,)).fetchone()
     if not row:
         raise BannerError("Banner template not found. Preview one first.")
-    out = _publish_row(conn, row, coupon_code)
+    out = _publish_row(conn, row, coupon_code, rules_override=rules_override)
     out["message"] = (f"Banner v{out['version']} published with your code "
                       f"{out['coupon_code']}, live {out['starts_on']} to "
                       f"{out['ends_on']} on the homepage and QR ordering "
@@ -615,3 +656,46 @@ def active_banner(conn, on=None):
         else "Pre-designed theme-pack photo")
     d["svg_url"] = f"/api/banner/{d['id']}.svg"
     return d
+
+
+def delete_banner(conn, template_id, staff_username="owner",
+                  staff_role="owner"):
+    """Soft-delete banner: removed from site immediately; version history,
+    offer/redemptions and audit remain. Coupon itself is NOT deleted —
+    delete the coupon separately if wanted."""
+    ensure_banner_schema(conn)
+    row = conn.execute("SELECT * FROM banner_templates WHERE id=?",
+                       (template_id,)).fetchone()
+    if not row:
+        raise BannerError("Banner not found.")
+    if row["status"] == "deleted":
+        raise BannerError("Banner already deleted.")
+    conn.execute("UPDATE banner_templates SET status='deleted' WHERE id=?",
+                 (template_id,))
+    audit_id = coupons.audit(
+        conn, "banner", template_id,
+        f"v{row['version']} {row['headline']}", "deleted",
+        staff_username, staff_role, f"was {row['status']}")
+    conn.commit()
+    return {"ok": True, "id": template_id, "status": "deleted",
+            "audit_id": audit_id,
+            "message": "Banner deleted and removed from the website. "
+                       "History is kept; the coupon code still works "
+                       "unless you delete it too."}
+
+
+def pause_banner(conn, template_id, staff_username="owner",
+                 staff_role="owner"):
+    ensure_banner_schema(conn)
+    row = conn.execute("SELECT * FROM banner_templates WHERE id=?",
+                       (template_id,)).fetchone()
+    if not row or row["status"] == "deleted":
+        raise BannerError("Banner not found or deleted.")
+    conn.execute("UPDATE banner_templates SET status='off' WHERE id=?",
+                 (template_id,))
+    audit_id = coupons.audit(conn, "banner", template_id,
+                             f"v{row['version']} {row['headline']}",
+                             "paused", staff_username, staff_role)
+    conn.commit()
+    return {"ok": True, "id": template_id, "status": "off",
+            "audit_id": audit_id}

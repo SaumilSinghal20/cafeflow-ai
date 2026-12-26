@@ -70,6 +70,7 @@
       <p class="hero-panel-row"><span class="pulse-dot" id="openDot" aria-hidden="true"></span><strong id="pulseOpen">Open 10 AM – 11 PM</strong></p>
       <p class="hero-panel-row offer" id="heroOffer">Fresh coffee, warm croissants, quiet corners.</p>
       <p class="hero-panel-row muted-light" id="pulseSlots">Reserve your corner in under a minute</p>
+      <div id="themeSpotlight" class="theme-spotlight hidden"></div>
       <p class="hero-panel-row muted-light">Open 10 AM – 11 PM · Free Wi-Fi · Fresh bakes daily</p>
     </aside>
   </div>
@@ -205,20 +206,20 @@
   <!-- -------------------------------------------------------- SIGNATURE -->
   <section id="signature" class="signature">
     <div class="sig-media reveal">
-      <img data-fallback="signature" src="https://images.pexels.com/photos/9454726/pexels-photo-9454726.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Double espresso cascading into cold milk over ice" loading="lazy" decoding="async">
+      <img id="sigImg" data-fallback="signature" src="https://images.pexels.com/photos/9454726/pexels-photo-9454726.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Double espresso cascading into cold milk over ice" loading="lazy" decoding="async">
     </div>
     <div class="sig-copy reveal">
-      <p class="eyebrow light">03 · The one people come back for</p>
-      <h2>Taj Spanish<br>Iced Latte</h2>
-      <p>Double espresso poured slow over condensed milk and silky cold milk, finished over clear ice. Sweet first, then the coffee lands. It is the drink most regulars order without looking at the menu.</p>
+      <p class="eyebrow light" id="sigEyebrow">03 · The one people come back for</p>
+      <h2 id="sigTitle">Taj Spanish<br>Iced Latte</h2>
+      <p id="sigDesc">Double espresso poured slow over condensed milk and silky cold milk, finished over clear ice. Sweet first, then the coffee lands. It is the drink most regulars order without looking at the menu.</p>
       <ul class="sig-notes">
         <li><strong>Double shot</strong> house espresso blend</li>
         <li><strong>Condensed milk</strong> for that Spanish sweetness</li>
         <li><strong>Best seat</strong> window table W2, before noon</li>
       </ul>
       <div class="sig-row">
-        <span class="sig-price">₹320</span>
-        <button class="btn butter" type="button" data-add="Taj Spanish Iced Latte">Add to your list</button>
+        <span class="sig-price" id="sigPrice">₹320</span>
+        <button class="btn butter" type="button" id="sigAdd" data-add="Taj Spanish Iced Latte">Add to your list</button>
       </div>
 
       <div class="sig-pairings">

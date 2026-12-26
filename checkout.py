@@ -19,6 +19,7 @@ import secrets
 from datetime import date, datetime, timedelta
 
 import core
+import coupons
 import orders as order_svc
 import payments as payment_svc
 
@@ -70,6 +71,12 @@ def _payload(conn, cp):
         "amount_paise": cp["amount_paise"],
         "refund_amount_paise": cp["refund_amount_paise"],
         "coupon_code": cp["coupon_code"],
+        "coupon_terms": (coupons.rules_from_offer(
+            conn.execute("SELECT * FROM offers WHERE coupon_code=?",
+                         (cp["coupon_code"],)).fetchone())["terms"]
+            if cp["coupon_code"] and not cp["coupon_code"].startswith("WELCOME-")
+            and conn.execute("SELECT 1 FROM offers WHERE coupon_code=?",
+                             (cp["coupon_code"],)).fetchone() else ""),
         "payment_required": cp["status"] in ("created", "authorized"),
         "refund_copy": REFUND_COPY,
     }
@@ -116,15 +123,24 @@ def create_checkout(conn, name, phone, res_date, res_time, party_size,
             raise CheckoutError(f"Menu item {entry.get('menu_item_id')} not found.")
         if not item["available"]:
             raise CheckoutError(f"{item['name']} is sold out right now.")
-        line_items.append((item, qty, str(entry.get("notes") or "")[:200]))
+        line_items.append((coupons.effective_item(conn, dict(item)),
+                           qty, str(entry.get("notes") or "")[:200]))
     customer = conn.execute("SELECT * FROM customers WHERE phone=?",
                             (phone,)).fetchone()
     customer_id = customer["id"] if customer else core.upsert_customer(conn, name, phone)
     subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
     discount, offer, welcome = (0, None, None)
+    allocations = [0] * len(line_items)
+    coupon_terms = ""
     if code:
-        discount, offer, welcome = order_svc.coupon_discount(
-            conn, code, phone, customer_id, line_items)
+        try:
+            _cd = order_svc.coupon_discount_detail(
+                conn, code, phone, customer_id, line_items)
+        except order_svc.OrderError as e:
+            raise CheckoutError(str(e))
+        discount, offer, welcome = (_cd["discount_paise"], _cd["offer"],
+                                    _cd["welcome"])
+        allocations, coupon_terms = _cd["allocations"], _cd["terms"]
     taxable = subtotal - discount
     gst = round(taxable * gst_rate)
     food_total = taxable + gst if line_items else 0
@@ -194,13 +210,15 @@ def create_checkout(conn, name, phone, res_date, res_time, party_size,
                  food_total, code, f"{idempotency_key}:order", now,
                  f"{res_date}T{res_time}:00", r["id"]))
             order_id = cur.lastrowid
-            for item, qty, notes in line_items:
+            for (item, qty, notes), alloc in zip(line_items, allocations):
                 conn.execute(
                     """INSERT INTO order_items(order_id,menu_item_id,
-                       name_snapshot,price_paise_snapshot,qty,notes)
-                       VALUES(?,?,?,?,?,?)""",
+                       name_snapshot,price_paise_snapshot,
+                       list_price_paise_snapshot,discount_paise,qty,notes)
+                       VALUES(?,?,?,?,?,?,?,?)""",
                     (order_id, item["id"], item["name"], item["price_paise"],
-                     qty, notes))
+                     item.get("original_price_paise", item["price_paise"]),
+                     alloc, qty, notes))
             conn.execute(
                 """INSERT INTO payments(order_id,method,amount_paise,status,
                    created_at) VALUES(?,'checkout',?,'created',?)""",

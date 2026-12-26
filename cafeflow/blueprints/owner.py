@@ -11,6 +11,7 @@ from flask import Blueprint, current_app, jsonify, request
 import ai_providers
 import banner_designer
 import core
+import coupons as coupon_svc
 import data_assistant
 import dead_hours
 import messaging
@@ -226,7 +227,8 @@ def banner_design_preview():
             total_redemption_limit=data.get("total_redemption_limit"),
             created_by=(current_staff() or {}).get("username", "owner"),
             settings=ai_providers.settings_from_config(current_app.config),
-            use_gemini=data.get("use_gemini", True))), 201
+            use_gemini=data.get("use_gemini", True),
+            rules_override=data.get("coupon_rules") or data.get("rules"))), 201
     except ValueError as e:
         return error(str(e), 400)
 
@@ -237,7 +239,8 @@ def banner_design_publish():
     data = json_body(request)
     try:
         return jsonify(banner_designer.publish_banner(
-            get_db(), data.get("template_id"), data.get("coupon_code")))
+            get_db(), data.get("template_id"), data.get("coupon_code"),
+            rules_override=data.get("coupon_rules") or data.get("rules")))
     except ValueError as e:
         return error(str(e), 400)
 
@@ -280,7 +283,9 @@ def banner_design_rollback(template_id):
 @owner_required
 def banner_parse():
     try:
-        return jsonify(core.parse_offer_prompt(json_body(request).get("prompt")))
+        return jsonify(core.parse_offer_prompt(
+            json_body(request).get("prompt"), conn=get_db(),
+            settings=ai_providers.settings_from_config(current_app.config)))
     except ValueError as e:
         return error(str(e), 400)
 
@@ -292,7 +297,10 @@ def banner_publish():
     try:
         return jsonify(core.publish_banner_offer(
             get_db(), data.get("prompt"), data.get("coupon_code"),
-            data.get("per_customer_limit", 1))), 201
+            data.get("per_customer_limit", 1),
+            rules_override=data.get("coupon_rules") or data.get("rules"),
+            settings=ai_providers.settings_from_config(current_app.config),
+            total_redemption_limit=data.get("total_redemption_limit"))), 201
     except ValueError as e:
         return error(str(e), 400)
 
@@ -307,7 +315,8 @@ def campaigns():
             data.get("inactive_days", 45), data.get("coupon_code"),
             data.get("discount_percent", 20), data.get("valid_days", 14),
             data.get("max_recipients", 500),
-            messaging_settings=messaging.settings_from_config(current_app.config))), 201
+            messaging_settings=messaging.settings_from_config(current_app.config),
+            rules_override=data.get("coupon_rules") or data.get("rules"))), 201
     except ValueError as e:
         return error(str(e), 400)
 
@@ -403,9 +412,12 @@ def staff_reset_password(staff_id):
 @bp.post("/theme/preview")
 @owner_required
 def theme_preview():
+    data = json_body(request)
     try:
         return jsonify(theme_svc.parse_theme_prompt(
-            json_body(request).get("prompt")))
+            data.get("prompt"), conn=get_db(),
+            settings=ai_providers.settings_from_config(current_app.config),
+            spotlight_item_id=data.get("spotlight_item_id")))
     except ValueError as e:
         return error(str(e), 400)
 
@@ -417,7 +429,11 @@ def theme_activate():
     try:
         return jsonify(theme_svc.activate_theme(
             get_db(), data.get("prompt"), data.get("coupon_code"),
-            created_by=(current_staff() or {}).get("username", "owner"))), 201
+            created_by=(current_staff() or {}).get("username", "owner"),
+            rules_override=data.get("coupon_rules") or data.get("rules"),
+            spotlight_item_id=data.get("spotlight_item_id"),
+            settings=ai_providers.settings_from_config(
+                current_app.config))), 201
     except ValueError as e:
         return error(str(e), 400)
 
@@ -454,7 +470,8 @@ def dead_hours_approve():
             max_recipients=data.get("max_recipients", 500),
             messaging_settings=messaging.settings_from_config(current_app.config),
             weekday_name=data.get("weekday_name"),
-            time_label=data.get("time"))), 201
+            time_label=data.get("time"),
+            rules_override=data.get("coupon_rules") or data.get("rules"))), 201
     except ValueError as e:
         return error(str(e), 400)
 
@@ -468,3 +485,202 @@ def refund(order_id):
         return jsonify(payment_svc.refund_order(get_db(), order_id, client))
     except payment_svc.PaymentError as e:
         return error(str(e), 400)
+
+
+# ------------------------------------------- Coupon Builder v2 + dishes
+@bp.get("/menu-manager")
+@OPS
+def menu_manager():
+    return jsonify(coupon_svc.menu_manager(get_db()))
+
+
+@bp.post("/coupons/parse")
+@owner_required
+def coupons_parse():
+    data = json_body(request)
+    try:
+        return jsonify(core.parse_offer_prompt(
+            data.get("prompt"), conn=get_db(),
+            settings=ai_providers.settings_from_config(current_app.config)))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/coupons")
+@owner_required
+def coupons_create():
+    try:
+        return jsonify(coupon_svc.create_manual_coupon(
+            get_db(), json_body(request),
+            created_by=(current_staff() or {}).get("username", "owner"))), 201
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/highlights/parse")
+@owner_required
+def highlights_parse():
+    try:
+        return jsonify(coupon_svc.parse_highlight_prompt(
+            json_body(request).get("prompt"), conn=get_db()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/highlights")
+@owner_required
+def highlights_create():
+    data = json_body(request)
+    try:
+        if data.get("prompt") and not data.get("menu_item_id"):
+            parsed = coupon_svc.parse_highlight_prompt(
+                data["prompt"], conn=get_db())
+            data = {**parsed, **{k: v for k, v in data.items()
+                                 if v not in (None, "")}}
+        return jsonify(coupon_svc.create_highlight(
+            get_db(), data.get("menu_item_id"),
+            badge_text=data.get("badge_text"),
+            priority=data.get("priority", 0),
+            starts_on=data.get("starts_on"), ends_on=data.get("ends_on"),
+            source=data.get("source", "manual"),
+            created_by=(current_staff() or {}).get("username", "owner"))), 201
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/highlights/<int:highlight_id>/off")
+@owner_required
+def highlights_off(highlight_id):
+    try:
+        return jsonify(coupon_svc.turn_off_highlight(get_db(), highlight_id))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/dish-offers")
+@owner_required
+def dish_offers_create():
+    data = json_body(request)
+    try:
+        return jsonify(coupon_svc.create_dish_offer(
+            get_db(), data.get("menu_item_id"),
+            offer_price_paise=data.get("offer_price_paise"),
+            offer_price_rupees=data.get("offer_price_rupees"),
+            starts_on=data.get("starts_on"), ends_on=data.get("ends_on"),
+            created_by=(current_staff() or {}).get("username", "owner"))), 201
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/dish-offers/<int:offer_id>/off")
+@owner_required
+def dish_offers_off(offer_id):
+    try:
+        return jsonify(coupon_svc.turn_off_dish_offer(
+            get_db(), offer_id,
+            staff_username=(current_staff() or {}).get("username", "owner")))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+# -------------------------------------- owner delete / pause liberty
+def _staff():
+    st = current_staff() or {}
+    return st.get("username", "owner"), st.get("role", "owner")
+
+
+@bp.post("/coupons/<int:offer_id>/delete")
+@owner_required
+def coupons_delete(offer_id):
+    try:
+        return jsonify(coupon_svc.delete_coupon(get_db(), offer_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/coupons/<int:offer_id>/pause")
+@owner_required
+def coupons_pause(offer_id):
+    try:
+        return jsonify(coupon_svc.pause_coupon(get_db(), offer_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/coupons/<int:offer_id>/resume")
+@owner_required
+def coupons_resume(offer_id):
+    try:
+        return jsonify(coupon_svc.resume_coupon(get_db(), offer_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/coupons/<int:offer_id>/edit")
+@owner_required
+def coupons_edit(offer_id):
+    try:
+        return jsonify(coupon_svc.edit_coupon(
+            get_db(), offer_id, json_body(request), *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/banners/design/<int:template_id>/delete")
+@owner_required
+def banner_design_delete(template_id):
+    try:
+        return jsonify(banner_designer.delete_banner(
+            get_db(), template_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/banners/design/<int:template_id>/pause")
+@owner_required
+def banner_design_pause(template_id):
+    try:
+        return jsonify(banner_designer.pause_banner(
+            get_db(), template_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.get("/themes")
+@OPS
+def themes_list():
+    return jsonify({"themes": theme_svc.list_themes(get_db()),
+                    "active": theme_svc.active_theme(get_db())})
+
+
+@bp.post("/themes/<int:theme_id>/delete")
+@owner_required
+def themes_delete(theme_id):
+    try:
+        return jsonify(theme_svc.delete_theme(get_db(), theme_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/themes/<int:theme_id>/pause")
+@owner_required
+def themes_pause(theme_id):
+    try:
+        return jsonify(theme_svc.pause_theme(get_db(), theme_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/themes/<int:theme_id>/resume")
+@owner_required
+def themes_resume(theme_id):
+    try:
+        return jsonify(theme_svc.resume_theme(get_db(), theme_id, *_staff()))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.get("/audit")
+@OPS
+def owner_audit_list():
+    return jsonify({"audit": coupon_svc.list_audit(get_db(), 50)})
