@@ -448,3 +448,33 @@ class TestMessaging(B4Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TableAvailabilityTest(unittest.TestCase):
+    def setUp(self):
+        self.conn = core.connect(":memory:")
+        core.init_db(self.conn)
+        self.tomorrow = (core.today() + timedelta(days=1)).isoformat()
+
+    def test_table_taken_only_when_reserved(self):
+        core.create_reservation(self.conn, "A", "9100000011", self.tomorrow,
+                                "19:00", 2, table_code="W2")
+        slots = {s["time"]: s for s in
+                 core.slot_availability(self.conn, self.tomorrow, "W2")}
+        self.assertFalse(slots["19:00"]["table_free"])
+        self.assertTrue(slots["20:00"]["table_free"])
+        other = {s["time"]: s for s in
+                 core.slot_availability(self.conn, self.tomorrow, "W1")}
+        self.assertTrue(other["19:00"]["table_free"])
+
+    def test_same_table_double_booking_rejected(self):
+        core.create_reservation(self.conn, "A", "9100000012", self.tomorrow,
+                                "19:00", 2, table_code="G1")
+        with self.assertRaises(core.SlotFullError):
+            core.create_reservation(self.conn, "B", "9100000013",
+                                    self.tomorrow, "19:00", 4, table_code="G1")
+
+    def test_unknown_table_rejected(self):
+        with self.assertRaises(ValueError):
+            core.create_reservation(self.conn, "A", "9100000014",
+                                    self.tomorrow, "19:00", 2, table_code="Z9")

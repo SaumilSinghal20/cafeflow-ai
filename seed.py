@@ -79,16 +79,18 @@ def seed(db_path, customers=10000, force=False):
         party = rng.randint(1, 8)
         code = f"BB-SEED{j:04d}"
         created = min(d - timedelta(days=rng.randint(0, 5)), today).isoformat() + "T10:00:00"
-        res_rows.append((c["id"], c["name"], c["phone"], d.isoformat(), t, party, code, created))
+        res_rows.append((c["id"], c["name"], c["phone"], d.isoformat(), t, party, code, created, None))
+    today_tables = ["W2", "C2", "G1", "W1", "B1", "C1"]
     for j in range(6):  # today's reservations so the dashboard is alive
         c = cust[rng.randrange(len(cust))]
         res_rows.append((c["id"], c["name"], c["phone"], today.isoformat(),
                          core.TIME_SLOTS[2 + j], rng.randint(2, 6),
-                         f"BB-TODAY{j}", today.isoformat() + "T09:00:00"))
+                         f"BB-TODAY{j}", today.isoformat() + "T09:00:00",
+                         today_tables[j]))
     conn.executemany(
         """INSERT OR IGNORE INTO reservations
-           (customer_id, name, phone, date, time, party_size, confirmation_code, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", res_rows)
+           (customer_id, name, phone, date, time, party_size, confirmation_code, created_at, table_code)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", res_rows)
 
     fb_rows = []
     for j in range(900):

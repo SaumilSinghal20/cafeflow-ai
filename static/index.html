@@ -28,11 +28,27 @@
       <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.6 15.2A8.8 8.8 0 0 1 8.8 3.4a.7.7 0 0 0-.9-.9 10.2 10.2 0 1 0 13.6 13.6.7.7 0 0 0-.9-.9Z"/></svg>
       <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15 1 3h-2l1-3Zm0 20-1-3h2l-1 3ZM2 12l3-1v2l-3-1Zm20 0-3 1v-2l3 1ZM4.2 4.2l2.8 1.4-1.4 1.4L4.2 4.2Zm15.6 15.6-2.8-1.4 1.4-1.4 1.4 2.8Zm0-15.6-1.4 2.8L17 5.6l2.8-1.4ZM4.2 19.8l1.4-2.8L7 18.4l-2.8 1.4Z"/></svg>
     </button>
-    <button id="listToggle" class="list-toggle" type="button" aria-label="Your list">Your list <span id="listCount">0</span></button>
+    <button id="listToggle" class="list-toggle" type="button" aria-label="Your saved list">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12l-1.2 18H7.2L6 3Zm3.2 0a2.8 2.8 0 0 1 5.6 0h-2a.8.8 0 0 0-1.6 0h-2Z"/></svg>
+      <span class="list-label">List</span><span id="listCount" class="list-count">0</span></button>
     <button id="signInToggle" class="btn small owner-btn" type="button">Sign in</button>
-    <a id="ownerToggle" class="btn small owner-btn" href="/admin">Owner login</a>
+    <button id="navToggle" class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="navDrawer">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6Zm0 5h18v2H3v-2Zm0 5h18v2H3v-2Z"/></svg>
+    </button>
   </nav>
 </header>
+<div id="navDrawer" class="nav-drawer hidden" role="dialog" aria-modal="true" aria-label="Site menu">
+  <button id="navClose" class="nav-close" type="button" aria-label="Close menu">×</button>
+  <nav aria-label="Mobile">
+    <a href="#floor">Tables</a>
+    <a href="#menu">Menu</a>
+    <a href="#offers">Offers</a>
+    <a href="#reserve">Reserve</a>
+    <a href="#contact">Contact</a>
+    <button type="button" id="navSignIn">Sign in</button>
+    <button type="button" id="navList">Your list</button>
+  </nav>
+</div>
 
 <!-- ------------------------------------------------------------ HERO -->
 <section class="hero" id="top">
@@ -74,9 +90,15 @@
       <div class="floor-wrap reveal">
         <div class="floor-legend" aria-hidden="true">
           <span><i class="swatch free"></i>Free to reserve</span>
-          <span><i class="swatch busy"></i>Likely taken today</span>
+          <span><i class="swatch busy"></i>Taken at some times today</span>
           <span><i class="swatch picked"></i>Your pick</span>
         </div>
+        <div class="floor-zoom" role="group" aria-label="Floor plan zoom">
+          <button type="button" id="floorZoomOut" aria-label="Zoom floor plan out">−</button>
+          <button type="button" id="floorZoomIn" aria-label="Zoom floor plan in">+</button>
+          <button type="button" id="floorExpand" aria-label="Expand floor plan">Expand</button>
+        </div>
+        <div class="floor-viewport" id="floorViewport">
         <svg id="floorPlan" viewBox="0 0 820 600" role="group" aria-label="Interactive cafe floor plan. Choose a table.">
           <!-- room -->
           <rect class="room" x="30" y="46" width="760" height="524" rx="6"/>
@@ -118,8 +140,9 @@
           <!-- tables injected by JS -->
           <g id="planTables"></g>
         </svg>
+        </div>
         <div class="table-chips" id="tableChips" aria-label="Choose a table (list)"></div>
-        <p class="floor-note" id="floorNote">Availability tint is a demo estimate from today's live reservation slots.</p>
+        <p class="floor-note" id="floorNote">Taken tables come from real reservations for the date you pick below.</p>
       </div>
 
       <aside class="table-detail reveal" id="tableDetail" aria-live="polite"></aside>
@@ -133,7 +156,8 @@
       <h2>Reserve a table</h2>
       <p class="muted">Pick a table on the <a href="#floor">floor plan</a>, then a date and time. If a slot is full, we tell you instantly — no double bookings, no waiting at the door.</p>
       <p class="selected-table" id="selectedTableSummary">Your table: <strong>Window table W2</strong> — change it on the floor plan.</p>
-      <div id="availability" class="availability"></div>
+      <p class="availability-head" id="availabilityHead">Times for Window table W2</p>
+      <div id="availability" class="availability" role="group" aria-label="Available times for your chosen table"></div>
       <figure class="side-photo">
         <img src="https://images.pexels.com/photos/2983022/pexels-photo-2983022.jpeg?auto=compress&cs=tinysrgb&w=1200" alt="Friends gathered around a cafe table with coffee" loading="lazy" decoding="async">
       </figure>
@@ -317,6 +341,7 @@
     </div>
     <div>
       <p>Brew &amp; Bean is a fictional demo cafe. All customers are synthetic; WhatsApp sending is mocked.</p>
+      <p><a class="footer-owner" href="/admin">Owner login</a></p>
     </div>
   </div>
   <div class="footer-word" aria-hidden="true">Brew &amp; Bean</div>
@@ -328,7 +353,7 @@
   <div id="accountBody"></div>
 </div>
 
-<a class="sticky-reserve" href="#reserve">Reserve a table</a>
+<a class="sticky-reserve" id="stickyReserve" href="#reserve">Reserve a table</a>
 
 <div id="chatWidget">
   <div id="chatBox" class="hidden">
@@ -345,7 +370,9 @@
     </div>
     <form id="chatForm"><input name="message" placeholder="Type a message…" autocomplete="off" aria-label="Chat message"><button class="btn" type="submit">Send</button></form>
   </div>
-  <button id="chatToggle" class="btn chat-toggle" type="button" aria-expanded="false">Chat with us</button>
+  <button id="chatToggle" class="chat-toggle" type="button" aria-expanded="false" aria-label="Chat with us" title="Chat with us">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 2-2Zm3 5v2h10V8H7Zm0 4v2h7v-2H7Z"/></svg>
+  </button>
 </div>
 
 <div id="listDrawer" class="list-drawer hidden" aria-live="polite">

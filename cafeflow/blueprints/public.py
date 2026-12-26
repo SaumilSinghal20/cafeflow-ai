@@ -77,7 +77,11 @@ def offers():
 @bp.get("/api/availability")
 def availability():
     d = request.args.get("date") or core.today().isoformat()
-    return jsonify({"date": d, "slots": core.slot_availability(get_db(), d)})
+    table = request.args.get("table")
+    return jsonify({"date": d, "table": table,
+                    "slots": core.slot_availability(get_db(), d, table),
+                    "tables_available": core.tables_available_on(get_db(), d),
+                    "tables_total": len(core.TABLE_CODES)})
 
 
 @bp.post("/api/reservations")
@@ -130,6 +134,7 @@ def create_reservation():
             free_party_cap=cfg["FREE_PARTY_CAP"],
             walkin_buffer_fraction=cfg["WALKIN_BUFFER_FRACTION"],
             deposit_paid=deposit_paid,
+            table_code=data.get("table_code"),
         )
         return jsonify(r), 201
     except core.SlotFullError as e:

@@ -19,7 +19,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   const f = Object.fromEntries(new FormData(e.target));
   try {
     await post("/api/staff/login", f);
-    msg($("#loginMsg"), "Logged in (demo).", true);
+    $("#loginForm").classList.add("hidden");
     $("#dashboard").classList.remove("hidden");
     loadDashboard();
   } catch (err) { msg($("#loginMsg"), err.message, false); }
@@ -185,7 +185,7 @@ $("#campaignForm").addEventListener("submit", async (e) => {
     const r = await post("/api/owner/campaigns", f);
     msg($("#campaignMsg"),
       `Campaign created with your code ${r.coupon_code}: ${r.segment_total} customers in segment, ` +
-      `${r.recipients_messaged_mock} mock WhatsApp messages logged (nothing really sent). Valid till ${r.ends_on}.`, true);
+      `${r.recipients_messaged_mock} mock WhatsApp messages logged (nothing really sent). Valid till ${new Date(r.ends_on + "T12:00:00+05:30").toLocaleDateString("en-IN", {day:"numeric", month:"short", timeZone:"Asia/Kolkata"})}.`, true);
     loadDashboard();
   } catch (err) { msg($("#campaignMsg"), err.message, false); }
 });
@@ -193,6 +193,7 @@ $("#campaignForm").addEventListener("submit", async (e) => {
 
 /* Already logged in? Load straight away. */
 api("/api/owner/metrics").then(() => {
+  $("#loginForm").classList.add("hidden");
   $("#dashboard").classList.remove("hidden"); loadDashboard();
 }).catch(() => {});
 

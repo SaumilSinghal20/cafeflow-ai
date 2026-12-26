@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS reservations (
     created_at TEXT NOT NULL,
     hold_expires_at TEXT,
     confirm_code TEXT,
-    source_ip TEXT
+    source_ip TEXT,
+    table_code TEXT
 );
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY,
@@ -150,6 +151,7 @@ def init_db(conn):
         ("reservations", "hold_expires_at", "TEXT"),
         ("reservations", "confirm_code", "TEXT"),
         ("reservations", "source_ip", "TEXT"),
+        ("reservations", "table_code", "TEXT"),
     ]:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
         if col not in cols:
@@ -236,9 +238,13 @@ def _active_slot_usage(conn, res_date, res_time):
     ).fetchone()
 
 
+TABLE_CODES = ["W1","W2","W3","C1","C2","S1","S2","S3","G1","B1","B2","B3"]
+
+
 def create_reservation(conn, name, phone, res_date, res_time, party_size,
                        source_ip=None, hold_minutes=0, free_party_cap=None,
-                       walkin_buffer_fraction=0.0, deposit_paid=False):
+                       walkin_buffer_fraction=0.0, deposit_paid=False,
+                       table_code=None):
     """Create a reservation. Defaults preserve the original demo behaviour
     (instant confirm, full capacity); the Flask API passes the anti-prank
     policy (hold_minutes=10, free_party_cap=6, walkin_buffer_fraction=0.20).
@@ -257,6 +263,9 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         raise ValueError("Reservation date cannot be in the past.")
     if d == today() and res_time <= cafe_now().strftime("%H:%M"):
         raise ValueError("That time has already passed today. Please pick a later slot.")
+    table_code = (table_code or "").strip().upper() or None
+    if table_code and table_code not in TABLE_CODES:
+        raise ValueError("Unknown table. Please pick a table on the floor plan.")
     party_size = int(party_size)
     if party_size < 1 or party_size > 20:
         raise ValueError("Party size must be between 1 and 20.")
@@ -291,6 +300,15 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
             f"Please call the cafe or pay the token to confirm.",
             deposit_amount_paise=50000)
 
+    if table_code:
+        taken = conn.execute(
+            """SELECT id FROM reservations WHERE date = ? AND time = ?
+               AND table_code = ? AND status IN ('confirmed','hold')""",
+            (res_date, res_time, table_code)).fetchone()
+        if taken:
+            raise SlotFullError(
+                f"Table {table_code} is already reserved at {res_time} on "
+                f"{res_date}. Please pick another time or table.")
     agg = _active_slot_usage(conn, res_date, res_time)
     # Walk-in buffer: free bookings may use at most (1-buffer) of the slot;
     # the rest stays for walk-ins / deposit-paid / owner-entered bookings.
@@ -322,10 +340,11 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
     cur = conn.execute(
         """INSERT INTO reservations
            (customer_id, name, phone, date, time, party_size, status,
-            confirmation_code, created_at, hold_expires_at, confirm_code, source_ip)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            confirmation_code, created_at, hold_expires_at, confirm_code, source_ip,
+            table_code)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (customer_id, name, phone, res_date, res_time, party_size, status,
-         code, _now(), hold_expires, confirm_code, source_ip),
+         code, _now(), hold_expires, confirm_code, source_ip, table_code),
     )
     if hold_minutes:
         # Routed through messaging provider (mock log in demo; WhatsApp
@@ -337,7 +356,8 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
             customer_id=customer_id)
     conn.commit()
     result = {"id": cur.lastrowid, "confirmation_code": code, "date": res_date,
-              "time": res_time, "party_size": party_size, "status": status}
+              "time": res_time, "party_size": party_size, "status": status,
+              "table_code": table_code}
     if hold_minutes:
         result["hold_expires_at"] = hold_expires
         result["demo_confirm_code"] = confirm_code  # DEMO ONLY, see above
@@ -369,7 +389,11 @@ def confirm_reservation(conn, reservation_id, confirm_code):
             "party_size": row["party_size"]}
 
 
-def slot_availability(conn, res_date):
+def slot_availability(conn, res_date, table_code=None):
+    """Slot capacity + honest per-table state. A table is Taken at a slot
+    only when an active reservation actually holds that table_code (or the
+    whole slot is at capacity); seeded legacy rows without a table_code
+    count toward capacity but never fake a specific table as taken."""
     expire_stale_holds(conn)
     rows = conn.execute(
         """SELECT time, COUNT(*) AS tables, COALESCE(SUM(party_size),0) AS covers
@@ -378,12 +402,39 @@ def slot_availability(conn, res_date):
         (res_date,),
     ).fetchall()
     used = {r["time"]: r for r in rows}
-    return [
-        {"time": t,
-         "covers_left": SLOT_CAPACITY_COVERS - (used[t]["covers"] if t in used else 0),
-         "tables_left": SLOT_CAPACITY_TABLES - (used[t]["tables"] if t in used else 0)}
-        for t in TIME_SLOTS
-    ]
+    taken_rows = conn.execute(
+        """SELECT time, table_code FROM reservations
+           WHERE date = ? AND status IN ('confirmed','hold')
+             AND table_code IS NOT NULL""",
+        (res_date,)).fetchall()
+    taken = {}
+    for r in taken_rows:
+        taken.setdefault(r["time"], set()).add(r["table_code"])
+    table_code = (table_code or "").strip().upper() or None
+    slots = []
+    for t in TIME_SLOTS:
+        covers_left = SLOT_CAPACITY_COVERS - (used[t]["covers"] if t in used else 0)
+        tables_left = SLOT_CAPACITY_TABLES - (used[t]["tables"] if t in used else 0)
+        slot = {"time": t, "covers_left": covers_left, "tables_left": tables_left,
+                "taken_tables": sorted(taken.get(t, ()))}
+        if table_code:
+            slot["table_code"] = table_code
+            slot["table_free"] = bool(
+                table_code not in taken.get(t, set())
+                and covers_left > 0 and tables_left > 0)
+        slots.append(slot)
+    return slots
+
+
+def tables_available_on(conn, res_date):
+    """Count of floor-plan tables with at least one free slot that day."""
+    slots = slot_availability(conn, res_date)
+    free = 0
+    for code in TABLE_CODES:
+        if any(code not in s["taken_tables"] and s["covers_left"] > 0
+               and s["tables_left"] > 0 for s in slots):
+            free += 1
+    return free
 
 
 def mark_no_show(conn, reservation_id):

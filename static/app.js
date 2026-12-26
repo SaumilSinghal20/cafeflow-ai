@@ -17,6 +17,11 @@ const api = async (path, opts = {}) => {
 };
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) });
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const humanDate = (iso) => {
+  const d = new Date(iso + "T12:00:00+05:30");
+  return isNaN(d) ? iso : d.toLocaleDateString("en-IN",
+    { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+};
 function msg(el, text, ok) { el.textContent = text; el.className = "form-msg " + (ok ? "ok" : "err"); }
 function table(rows) {
   if (!rows || !rows.length) return "<p class='muted'>No rows.</p>";
@@ -146,7 +151,7 @@ function selectTable(id, scrollToReserve) {
         <div><span>Seats</span><strong>${esc(t.capacity)}</strong></div>
         <div><span>Best light / time</span><strong>${esc(t.best)}</strong></div>
         <div><span>Order for the frame</span><strong>${esc(t.order)}</strong></div>
-        <div><span>Status today</span><strong>${busy ? "Filling fast" : "Free to reserve"}</strong></div>
+        <div><span>Status today</span><strong>${busy ? "Taken at some times today" : "Free to reserve"}</strong></div>
       </div>
       <button class="btn wide" type="button" id="reserveThisTable">Reserve ${esc(t.name)}</button>
     </div>`;
@@ -159,6 +164,9 @@ function selectTable(id, scrollToReserve) {
     toast(`${t.name} selected — pick a date and time`);
     $("#reserve").scrollIntoView({ behavior: "smooth" });
   });
+  const head = $("#availabilityHead");
+  if (head) head.textContent = "Times for " + t.name;
+  if (window._availDate) loadAvailability(window._availDate);
   if (scrollToReserve) $("#reserve").scrollIntoView({ behavior: "smooth" });
 }
 
@@ -279,47 +287,51 @@ function renderOffers(offers) {
     `<div class="offer-row"><h3>${esc(o.title)}</h3>
      <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
      <button type="button" class="copy-btn" data-copy="${esc(o.coupon_code)}">Copy code</button></div>
-     <small>Valid till ${esc(o.ends_on)} · code set by the owner, never by the system</small></div>`).join("")
+     <small>Valid till ${esc(humanDate(o.ends_on))} · code set by the owner, never by the system</small></div>`).join("")
     : `<div class="offer-row"><h3>No live offers right now.</h3><small>The Spanish latte is still here.</small></div>`;
   document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast(`Code ${b.dataset.copy} copied`); }
     catch { toast(`Your code is ${b.dataset.copy}`); }
   }));
   $("#heroOffer").textContent = offers.length
-    ? `${offers[0].title} — code ${offers[0].coupon_code} (till ${offers[0].ends_on})`
+    ? `${offers[0].title} — code ${offers[0].coupon_code} (till ${humanDate(offers[0].ends_on)})`
     : "Fresh coffee, warm croissants, quiet corners.";
 }
 async function loadAvailability(date) {
+  window._availDate = date;
   let data;
   try {
-    data = await api(`/api/availability?date=${date}`);
+    data = await api("/api/availability?date=" + date + "&table=" + selectedTable.id);
   } catch (e) {
-    $("#availability").innerHTML = `<div class="retry-box"><span>${esc(e.message)}</span>
-      <button class="btn small" type="button" onclick="loadAvailability('${date}')">Retry</button></div>`;
+    $("#availability").innerHTML = '<div class="retry-box"><span>' + esc(e.message) + '</span>' +
+      '<button class="btn small" type="button" onclick="loadAvailability(\'' + date + '\')">Retry</button></div>';
     return;
   }
   const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   if (date === todayStr) {
-    const open = data.slots.filter((x) => x.covers_left > 0);
-    const seats = open.reduce((a, x) => a + Math.max(x.covers_left, 0), 0);
-    $("#pulseSlots").textContent = open.length
-      ? `${open.length} reservation slots left today · ${seats} seats`
-      : "Reservations full today — walk-ins welcome";
-    /* Demo floor tint: busiest slots imply some tables likely taken. */
-    const totalCapacity = data.slots.length ? Math.max(...data.slots.map((s) => s.covers_left + (s.covers_booked || 0)), 40) : 40;
-    const avgBookedRatio = data.slots.length
-      ? data.slots.reduce((a, s) => a + Math.max(0, 1 - s.covers_left / totalCapacity), 0) / data.slots.length : 0;
-    const busyCount = Math.round(avgBookedRatio * TABLES.length);
-    const order = ["W2", "C2", "G1", "W1", "B1", "C1", "W3", "S2", "B3", "S1", "B2", "S3"];
-    busyTables = new Set(order.slice(0, Math.min(busyCount, 6)));
-    if (busyTables.has(selectedTable.id)) busyTables.delete(selectedTable.id);
-    selectTable(selectedTable.id, false);
+    $("#pulseSlots").textContent = data.tables_available > 0
+      ? data.tables_available + " of " + data.tables_total + " tables available today"
+      : "Tables full today \u2014 walk-ins welcome";
+    const takenToday = new Set(data.slots.flatMap((x) => x.taken_tables || []));
+    if ([...takenToday].sort().join() !== [...busyTables].sort().join()) {
+      busyTables = takenToday;
+      renderFloorPlan();
+    }
   }
-  $("#availability").innerHTML = data.slots.map((s) =>
-    `<button type="button" data-slot="${s.time}" ${s.covers_left <= 0 ? "disabled" : ""}>${s.time} · ${Math.max(s.covers_left, 0)} seats left</button>`).join("");
+  const chosen = $("#timeSelect").value;
+  $("#availability").innerHTML = data.slots.map((s) => {
+    const free = s.table_free !== false && s.covers_left > 0;
+    return '<button type="button" data-slot="' + s.time + '" ' + (free ? "" : "disabled") +
+      ' aria-pressed="' + (chosen === s.time) + '" class="' + (chosen === s.time ? "selected" : "") +
+      '" aria-label="' + s.time + ", " + selectedTable.name + " " + (free ? "free" : "taken") + '">' +
+      s.time + "<small>" + (free ? "Free" : "Taken") + "</small></button>";
+  }).join("");
   document.querySelectorAll("[data-slot]").forEach((b) => b.addEventListener("click", () => {
     $("#timeSelect").value = b.dataset.slot;
-    document.querySelectorAll("[data-slot]").forEach((x) => x.classList.toggle("selected", x === b));
+    document.querySelectorAll("[data-slot]").forEach((x) => {
+      x.classList.toggle("selected", x === b);
+      x.setAttribute("aria-pressed", String(x === b));
+    });
   }));
 }
 
@@ -329,6 +341,7 @@ $("#reserveForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   const seatPreference = f.seat_preference; delete f.seat_preference;
+  f.table_code = selectedTable.id;
   f.party_size = Number(f.party_size);
   f.form_started_at = reserveFormRenderedAt;
   if (!currentCustomer) {
@@ -339,7 +352,7 @@ $("#reserveForm").addEventListener("submit", async (e) => {
   try {
     const r = await post("/api/reservations", f);
     toast("Table reserved — see you soon");
-    msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${r.date} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}.`, true);
+    msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${humanDate(r.date)} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}.`, true);
     loadAvailability(f.date);
   } catch (err) { msg($("#reserveMsg"), err.message, false); }
 });
@@ -504,6 +517,9 @@ let authPhone = "";
 function syncAuthUi() {
   $("#signInToggle").textContent = currentCustomer
     ? `Hi, ${currentCustomer.name.split(" ")[0]}` : "Sign in";
+  const navSignIn = $("#navSignIn");
+  if (navSignIn) navSignIn.textContent = currentCustomer
+    ? "Hi, " + currentCustomer.name.split(" ")[0] : "Sign in";
   const note = $("#reserveAuthNote");
   if (note) note.textContent = currentCustomer
     ? `Signed in as ${currentCustomer.name} (${currentCustomer.phone}). Free for up to 6 guests; your booking confirms instantly.`
@@ -612,7 +628,7 @@ async function renderAccount() {
   try {
     const { reservations } = await api("/api/auth/customer/reservations");
     $("#myRes").innerHTML = reservations.length ? reservations.map((r) => `
-      <div class="account-row"><span><strong>${esc(r.date)} · ${esc(r.time)}</strong>
+      <div class="account-row"><span><strong>${esc(humanDate(r.date))} · ${esc(r.time)}</strong>
         <small>${r.party_size} guests · ${esc(r.status)} · ${esc(r.confirmation_code)}</small></span>
         ${["confirmed", "hold"].includes(r.status)
           ? `<button class="btn ghost small" type="button" data-cancel-res="${r.id}">Cancel</button>` : ""}
@@ -686,4 +702,54 @@ refreshCustomer();
       requestAnimationFrame(tick);
     })();
   } catch { /* no theme: normal site */ }
+})();
+
+/* Reviewer fixes: mobile nav drawer, sticky suppression, floor zoom */
+(function initNavDrawer() {
+  const drawer = $("#navDrawer"), toggle = $("#navToggle");
+  if (!drawer || !toggle) return;
+  const open = () => { drawer.classList.remove("hidden");
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.setAttribute("aria-label", "Close menu"); $("#navClose").focus(); };
+  const close = () => { drawer.classList.add("hidden");
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", "Open menu"); toggle.focus(); };
+  toggle.addEventListener("click", () =>
+    drawer.classList.contains("hidden") ? open() : close());
+  $("#navClose").addEventListener("click", close);
+  drawer.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => {
+    drawer.classList.add("hidden"); toggle.setAttribute("aria-expanded", "false"); }));
+  $("#navSignIn").addEventListener("click", () => { close(); openAccount(); });
+  $("#navList").addEventListener("click", () => { close(); renderList();
+    $("#listDrawer").classList.remove("hidden"); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !drawer.classList.contains("hidden")) close(); });
+})();
+(function initStickySuppression() {
+  const btn = $("#stickyReserve"); if (!btn) return;
+  const visible = new Set();
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => e.isIntersecting
+      ? visible.add(e.target.id) : visible.delete(e.target.id));
+    btn.classList.toggle("suppressed", visible.size > 0);
+  }, { threshold: 0.12 });
+  ["floor", "reserve"].forEach((id) => { const el = document.getElementById(id);
+    if (el) io.observe(el); });
+})();
+(function initFloorZoom() {
+  const svg = $("#floorPlan"), wrap = document.querySelector(".floor-wrap");
+  if (!svg || !wrap) return;
+  let scale = 1;
+  const apply = () => { svg.style.width = (scale * 100) + "%"; svg.style.maxWidth = "none"; };
+  $("#floorZoomIn").addEventListener("click", () => { scale = Math.min(2.6, scale + 0.4); apply(); });
+  $("#floorZoomOut").addEventListener("click", () => { scale = Math.max(1, scale - 0.4); apply(); });
+  const expandBtn = $("#floorExpand");
+  expandBtn.addEventListener("click", () => {
+    const on = wrap.classList.toggle("expanded");
+    expandBtn.textContent = on ? "Close" : "Expand";
+    expandBtn.setAttribute("aria-label", on ? "Close expanded floor plan" : "Expand floor plan");
+    if (on && scale < 1.6) { scale = 1.6; apply(); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && wrap.classList.contains("expanded")) expandBtn.click(); });
 })();

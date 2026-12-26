@@ -643,3 +643,66 @@ img{aspect-ratio:auto}
 .theme-preview-inner{border:1px solid var(--line);border-radius:14px;
   padding:1.2rem;background:var(--paper);color:var(--ink)}
 .theme-preview-inner .eyebrow{color:var(--caramel)}
+
+/* reviewer fixes: floating buttons, slots, mobile nav, floor zoom */
+body{padding-bottom:env(safe-area-inset-bottom)}
+.list-toggle{display:inline-flex;align-items:center;gap:.45rem}
+.list-toggle svg{width:17px;height:17px;fill:currentColor;flex:none}
+.list-toggle .list-count{display:inline-grid;place-items:center;min-width:1.35rem;height:1.35rem;
+  padding:0 .3rem;margin:0;border-radius:999px;background:var(--caramel);color:#fff;font-size:.78rem}
+.nav-toggle{display:none;width:44px;height:44px;border-radius:50%;border:1px solid currentColor;
+  background:transparent;color:inherit;place-items:center;cursor:pointer;flex:none}
+.nav-toggle svg{width:22px;height:22px;fill:currentColor}
+.nav-drawer{position:fixed;inset:0;z-index:90;background:var(--espresso);color:#fdf8ec;
+  padding:5.5rem var(--pad) 2rem;overflow-y:auto}
+.nav-drawer nav{display:flex;flex-direction:column;gap:.4rem}
+.nav-drawer nav a,.nav-drawer nav button{font-family:var(--serif);font-size:2rem;color:#fdf8ec;
+  text-decoration:none;background:none;border:0;border-bottom:1px solid rgba(253,248,236,.18);
+  padding:.8rem 0;text-align:left;cursor:pointer}
+.nav-close{position:absolute;top:1rem;right:1.2rem;width:48px;height:48px;border-radius:50%;
+  border:1px solid rgba(253,248,236,.5);background:transparent;color:#fdf8ec;font-size:1.7rem;cursor:pointer}
+.chat-toggle{width:52px;height:52px;border-radius:50%;border:0;background:var(--green);
+  color:#fdf8ec;display:grid;place-items:center;cursor:pointer;
+  box-shadow:0 14px 30px rgba(34,22,16,.3)}
+html[data-theme="dark"] .chat-toggle{background:#2c5f47}
+.chat-toggle svg{width:25px;height:25px;fill:currentColor}
+#chatWidget{bottom:calc(1rem + env(safe-area-inset-bottom))}
+.sticky-reserve{transition:opacity .3s var(--ease),transform .3s var(--ease)}
+.sticky-reserve.suppressed{opacity:0;pointer-events:none;transform:translateY(12px)}
+.availability-head{font-weight:700;margin:1.2rem 0 .5rem}
+.availability{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.55rem;margin:.4rem 0 1.6rem}
+.availability button{min-height:48px;border-radius:12px;padding:.55rem .4rem;line-height:1.25}
+.availability button small{display:block;font-size:.78rem;font-weight:700;letter-spacing:.04em}
+.availability button:focus-visible,.table-chips button:focus-visible,.nav-toggle:focus-visible,
+.chat-toggle:focus-visible,.floor-zoom button:focus-visible{outline:3px solid var(--caramel);outline-offset:2px}
+.floor-wrap{position:relative}
+.floor-zoom{position:absolute;top:.8rem;right:.8rem;z-index:3;display:flex;gap:.35rem}
+.floor-zoom button{min-width:44px;min-height:44px;padding:.4rem .7rem;border-radius:999px;
+  border:1px solid var(--line);background:var(--paper);color:var(--ink);font-weight:700;cursor:pointer}
+.floor-viewport{overflow:auto;overscroll-behavior:contain;border-radius:8px}
+#floorPlan{min-width:100%}
+.floor-wrap.expanded{position:fixed;inset:0;z-index:95;border-radius:0;overflow:auto;
+  padding:4.5rem 1rem 2rem;background:var(--paper)}
+.floor-wrap.expanded .floor-viewport{max-height:calc(100svh - 9rem)}
+.footer-owner{font-size:.85rem;opacity:.75}
+@media(max-width:900px){
+  .topbar nav>a{display:none}
+  .nav-toggle{display:grid}
+}
+@media(max-width:720px){
+  .floor-section{padding-inline:0}
+  .floor-section .section-head{padding-inline:1.25rem}
+  .floor-wrap{border-left:0;border-right:0;border-radius:0;padding-inline:.6rem}
+  .availability{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sticky-reserve{right:5.2rem;bottom:calc(1rem + env(safe-area-inset-bottom))}
+  #chatWidget{bottom:calc(1rem + env(safe-area-inset-bottom))}
+  main{padding-bottom:5.5rem}
+}
+@media(max-width:480px){
+  .list-toggle{font-size:.85rem;padding:.45rem .7rem}
+  .list-toggle .list-label{display:inline}
+  #signInToggle{display:none}
+}
+.list-toggle .list-label{background:transparent;color:inherit;min-width:0;height:auto;padding:0}
+.floor-zoom{position:static;justify-content:flex-end;margin:.2rem 0 .6rem}
+.floor-wrap.expanded .floor-zoom{position:sticky;top:0;z-index:4}
