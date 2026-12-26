@@ -22,6 +22,25 @@ const humanDate = (iso) => {
   return isNaN(d) ? iso : d.toLocaleDateString("en-IN",
     { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
 };
+const humanDateFull = (iso) => {
+  const d = new Date(iso + "T12:00:00+05:30");
+  return isNaN(d) ? iso : d.toLocaleDateString("en-IN",
+    { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+};
+function dateLabel(iso) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const tmr = new Date(today + "T12:00:00+05:30"); tmr.setDate(tmr.getDate() + 1);
+  const tmrStr = tmr.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  if (iso === today) return "Today, " + humanDateFull(iso);
+  if (iso === tmrStr) return "Tomorrow, " + humanDateFull(iso);
+  return humanDateFull(iso);
+}
+function updateAvailabilityHead(date) {
+  const head = $("#availabilityHead"); if (!head) return;
+  const d = date || window._availDate ||
+    document.querySelector('#reserveForm input[name="date"]')?.value;
+  head.textContent = "Times for " + selectedTable.id + (d ? " · " + dateLabel(d) : "");
+}
 function msg(el, text, ok) { el.textContent = text; el.className = "form-msg " + (ok ? "ok" : "err"); }
 function table(rows) {
   if (!rows || !rows.length) return "<p class='muted'>No rows.</p>";
@@ -29,6 +48,10 @@ function table(rows) {
   return `<table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>` +
     `<tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${esc(r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".nav-toggle, .chat-toggle, .floor-zoom button");
+  if (b && e.detail > 0) b.blur();
+});
 function toast(text) {
   const t = $("#toast"); t.textContent = text; t.classList.remove("hidden");
   clearTimeout(t._timer); t._timer = setTimeout(() => t.classList.add("hidden"), 2600);
@@ -164,8 +187,7 @@ function selectTable(id, scrollToReserve) {
     toast(`${t.name} selected — pick a date and time`);
     $("#reserve").scrollIntoView({ behavior: "smooth" });
   });
-  const head = $("#availabilityHead");
-  if (head) head.textContent = "Times for " + t.name;
+  updateAvailabilityHead();
   if (window._availDate) loadAvailability(window._availDate);
   if (scrollToReserve) $("#reserve").scrollIntoView({ behavior: "smooth" });
 }
@@ -350,8 +372,9 @@ function slotIsPast(date, time) {
   const [h,m] = time.split(":").map(Number);
   return h*60+m <= istNowMinutes() + SLOT_LEAD_MIN;
 }
-async function loadAvailability(date) {
+async function loadAvailability(date, opts = {}) {
   window._availDate = date;
+  updateAvailabilityHead(date);
   let data;
   try {
     data = await api("/api/availability?date=" + date + "&table=" + selectedTable.id);
@@ -371,10 +394,11 @@ async function loadAvailability(date) {
       renderFloorPlan();
     }
   }
-  let chosen = $("#timeSelect").value;
+  let chosen = opts.clearSelection ? "" : $("#timeSelect").value;
   const state = data.slots.map((s) => ({ ...s, past: slotIsPast(date, s.time),
     free: !slotIsPast(date, s.time) && s.table_free !== false && s.covers_left > 0 }));
-  if (!state.some((s) => s.time === chosen && s.free)) {
+  if (opts.clearSelection) { $("#timeSelect").selectedIndex = -1; }
+  else if (!state.some((s) => s.time === chosen && s.free)) {
     const next = state.find((s) => s.free);
     if (next) { chosen = next.time; $("#timeSelect").value = chosen; }
   }
@@ -383,9 +407,10 @@ async function loadAvailability(date) {
     o.disabled = !st || !st.free;
   });
   $("#availability").innerHTML = state.map((s) => {
-    const label = s.past ? "Past" : (s.free ? "Free" : "Taken");
+    const mine = opts.bookedTime === s.time;
+    const label = mine ? "Booked by you" : s.past ? "Past" : (s.free ? "Free" : "Taken");
     return '<button type="button" data-slot="' + s.time + '" ' + (s.free ? "" : "disabled aria-disabled=\"true\"") +
-      ' aria-pressed="' + (chosen === s.time && s.free) + '" class="' + (chosen === s.time && s.free ? "selected" : "") + (s.past ? " past" : "") +
+      ' aria-pressed="' + (chosen === s.time && s.free) + '" class="' + (chosen === s.time && s.free ? "selected" : "") + (s.past ? " past" : "") + (mine ? " mine" : "") +
       '" aria-label="' + s.time + ", " + selectedTable.name + " " + label.toLowerCase() + '">' +
       s.time + "<small>" + label + "</small></button>";
   }).join("");
@@ -396,6 +421,58 @@ async function loadAvailability(date) {
       x.setAttribute("aria-pressed", String(x === b));
     });
   }));
+}
+
+function showConfirmation(r, seatPreference) {
+  const card = $("#confirmationCard"); if (!card) return;
+  const token = r.token_amount_paise
+    ? `<div><span>Token</span><strong>₹${r.token_amount_paise/100} paid — adjusted in your bill</strong></div>` : "";
+  card.innerHTML = `
+    <p class="eyebrow">Table reserved</p>
+    <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
+    <div class="confirmation-facts">
+      <div><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
+      <div><span>Time</span><strong>${esc(r.time)}</strong></div>
+      <div><span>Guests</span><strong>${esc(r.party_size)}</strong></div>
+      <div><span>Booking reference</span><strong>${esc(r.confirmation_code)}</strong></div>
+      ${token}
+    </div>
+    <p class="muted">Show the reference at the door. We will keep your corner.</p>
+    <div class="confirmation-actions">
+      <button class="btn ghost small" type="button" id="cancelBookingBtn">Cancel booking</button>
+      <button class="btn small" type="button" id="bookAnotherBtn">Book another</button>
+    </div>
+    <p class="form-msg" id="confirmationMsg"></p>`;
+  card.classList.remove("hidden");
+  $("#bookAnotherBtn").addEventListener("click", () => {
+    card.classList.add("hidden");
+    $("#reserveForm").scrollIntoView({ behavior: "smooth" });
+  });
+  $("#cancelBookingBtn").addEventListener("click", (ev) => {
+    const btn = ev.currentTarget;
+    if (btn.dataset.armed !== "1") {
+      btn.dataset.armed = "1"; btn.textContent = "Tap again to confirm cancel";
+      setTimeout(() => { btn.dataset.armed = ""; btn.textContent = "Cancel booking"; }, 4000);
+      return;
+    }
+    btn.disabled = true; btn.textContent = "Cancelling…";
+    post(`/api/auth/customer/reservations/${r.id}/cancel`).then(() => {
+      card.innerHTML = `<p class="eyebrow">Booking cancelled</p>
+        <h3>${esc(r.confirmation_code)} cancelled</h3>
+        <p class="muted">${r.token_amount_paise ? "Token refund follows the cancellation policy." : "No charge — same-day booking was free."}</p>
+        <button class="btn small" type="button" id="bookAnotherBtn2">Book another</button>`;
+      $("#bookAnotherBtn2").addEventListener("click", () => {
+        card.classList.add("hidden");
+        $("#reserveForm").scrollIntoView({ behavior: "smooth" });
+      });
+      loadAvailability(r.date);
+      if (currentCustomer) renderAccount().catch(() => {});
+    }).catch((err) => {
+      btn.disabled = false; btn.dataset.armed = ""; btn.textContent = "Cancel booking";
+      msg($("#confirmationMsg"), err.message, false);
+    });
+  });
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 /* ------------------------------------------------------------ forms */
@@ -437,9 +514,9 @@ $("#reserveForm").addEventListener("submit", async (e) => {
           payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
       }, { once: false }));
     }
-    toast("Table reserved — see you soon");
-    msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${humanDate(r.date)} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}${r.token_amount_paise ? ` · Token ₹${r.token_amount_paise/100} paid, adjusted in your bill` : ""}.`, true);
-    loadAvailability(f.date);
+    msg($("#reserveMsg"), "", true);
+    showConfirmation(r, seatPreference);
+    loadAvailability(f.date, { clearSelection: true, bookedTime: r.time });
   } catch (err) { msg($("#reserveMsg"), err.message, false); }
 });
 $("#feedbackForm").addEventListener("submit", async (e) => {
