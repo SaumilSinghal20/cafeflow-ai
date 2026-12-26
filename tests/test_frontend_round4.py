@@ -52,7 +52,7 @@ console.log(today, slotIsPast(today,"10:00"), slotIsPast(today,"13:00"),
     def test_future_date_not_reset_and_token_guard(self):
         self.assertIn("if (!dateInput.value || dateInput.value < todayIst)", self.js)
         self.assertIn("future-date bookings need a token", self.js)
-        self.assertIn("Token payment pending", self.js)
+        self.assertNotIn("Token payment pending", self.js)  # round 5: single CTA
         self.assertNotIn("your booking confirms instantly", self.js)
 
 if __name__ == "__main__":

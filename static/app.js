@@ -16,6 +16,21 @@ const api = async (path, opts = {}) => {
   return data;
 };
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) });
+/* Image fallbacks: if the Pexels CDN is unreachable, swap any broken photo
+   to the embedded local copy (static/img-fallbacks.js). Capture phase catches
+   dynamically inserted imgs too; the scan catches ones that failed before
+   this script ran. data-fallback picks hero/signature, default generic. */
+function fixBrokenImg(img) {
+  if (!img || img.tagName !== "IMG" || img.dataset.fbk) return;
+  const fb = window.CAFE_IMG_FALLBACK || {};
+  const src = fb[img.dataset.fallback] || fb.generic;
+  if (!src || img.src === src) return;
+  img.dataset.fbk = "1"; img.src = src;
+}
+document.addEventListener("error", (e) => fixBrokenImg(e.target), true);
+document.querySelectorAll("img").forEach((img) => {
+  if (img.complete && img.naturalWidth === 0 && img.getAttribute("src")) fixBrokenImg(img);
+});
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const humanDate = (iso) => {
   const d = new Date(iso + "T12:00:00+05:30");
@@ -31,8 +46,8 @@ function dateLabel(iso) {
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const tmr = new Date(today + "T12:00:00+05:30"); tmr.setDate(tmr.getDate() + 1);
   const tmrStr = tmr.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  if (iso === today) return "Today, " + humanDateFull(iso);
-  if (iso === tmrStr) return "Tomorrow, " + humanDateFull(iso);
+  if (iso === today) return "Today, " + humanDate(iso);
+  if (iso === tmrStr) return "Tomorrow, " + humanDate(iso);
   return humanDateFull(iso);
 }
 function updateAvailabilityHead(date) {
@@ -343,7 +358,7 @@ function updatePolicyNote() {
     note.textContent = "Free booking for today — no token needed.";
   } else {
     const amt = (party <= 4 ? pol.token_small_paise : pol.token_large_paise) / 100;
-    note.textContent = `₹${amt} token to confirm this future-date booking — adjusted in your bill. Free cancellation up to 2 hours before.`;
+    note.textContent = `₹${amt} token, adjusted in your bill. Free cancellation up to 2 hours before.`;
   }
 }
 function renderOffers(offers) {
@@ -427,10 +442,66 @@ async function loadAvailability(date, opts = {}) {
   }));
 }
 
+
+/* Hold countdown: server hold_expires_at is naive IST; parse it as +05:30.
+   Updates every [data-hold-countdown] (token step + pending card). */
+function holdDeadline(r) {
+  const raw = r.hold_expires_at;
+  if (raw) {
+    const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(raw) ? raw : raw + "+05:30");
+    if (!isNaN(d)) return d.getTime();
+  }
+  return Date.now() + (r.confirm_within_minutes || 10) * 60000;
+}
+function startHoldCountdown(r, onExpire) {
+  const deadline = holdDeadline(r);
+  const tick = () => {
+    const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+    const text = "Held for " + Math.floor(left / 60) + ":" +
+      String(left % 60).padStart(2, "0");
+    document.querySelectorAll("[data-hold-countdown]").forEach((el) => {
+      el.textContent = text;
+    });
+    if (left <= 0) { clearInterval(timer); onExpire(); }
+  };
+  const timer = setInterval(tick, 250);
+  tick();
+  return () => clearInterval(timer);
+}
+function showPendingCard(r, seatPreference) {
+  const card = $("#confirmationCard"); if (!card) return;
+  card.innerHTML = `
+    <p class="eyebrow">Table held</p>
+    <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
+    <div class="confirmation-facts">
+      <div><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
+      <div><span>Time</span><strong>${esc(r.time)}</strong></div>
+      <div><span>Guests</span><strong>${esc(r.party_size)}</strong></div>
+      <div><span>Booking reference</span><strong>${esc(r.confirmation_code)}</strong></div>
+      <div><span>Token</span><strong>₹${r.token_amount_paise/100} pending</strong></div>
+      <div><span>Hold</span><strong data-hold-countdown>Held for 10:00</strong></div>
+    </div>
+    <p class="muted">Pay the token to confirm — the table is released when the timer ends.</p>`;
+  card.classList.remove("hidden");
+}
+function showExpiredCard(r) {
+  const card = $("#confirmationCard"); if (!card) return;
+  card.innerHTML = `
+    <p class="eyebrow">Hold expired</p>
+    <h3>Table released</h3>
+    <p class="muted">The token was not paid in time, so ${esc(r.confirmation_code)} was released. No charge was made.</p>
+    <button class="btn small" type="button" id="bookAgainBtn">Book again</button>`;
+  card.classList.remove("hidden");
+  $("#bookAgainBtn").addEventListener("click", () => {
+    card.classList.add("hidden");
+    $("#reserveForm").scrollIntoView({ behavior: "smooth" });
+  });
+}
+
 function showConfirmation(r, seatPreference) {
   const card = $("#confirmationCard"); if (!card) return;
   const token = r.token_amount_paise
-    ? `<div><span>Token</span><strong>₹${r.token_amount_paise/100} paid — adjusted in your bill</strong></div>` : "";
+    ? `<div><span>Token</span><strong>₹${r.token_amount_paise/100} paid</strong></div>` : "";
   card.innerHTML = `
     <p class="eyebrow">Table reserved</p>
     <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
@@ -502,32 +573,49 @@ $("#reserveForm").addEventListener("submit", async (e) => {
     }
     if (r.token_required) {
       const amt = r.token_amount_paise / 100;
-      msg($("#reserveMsg"), `Table held for 10 minutes. Pay the ₹${amt} token to confirm — it is adjusted in your bill.`, true);
+      msg($("#reserveMsg"), "", true);
+      document.querySelector(".token-step")?.remove();
+      const step = document.createElement("div");
+      step.className = "token-step";
+      step.innerHTML = '<p class="hold-countdown" data-hold-countdown role="timer">Held for 10:00</p>';
       const payBtn = document.createElement("button");
       payBtn.type = "button"; payBtn.className = "btn"; payBtn.id = "payTokenBtn";
       payBtn.textContent = `Pay ₹${amt} token (demo payment)`;
-      $("#reserveMsg").after(payBtn);
+      step.appendChild(payBtn);
+      $("#reserveMsg").after(step);
       const submitBtn = $("#reserveForm button[type=submit]");
-      submitBtn.disabled = true; submitBtn.textContent = "Token payment pending…";
+      submitBtn.disabled = true; submitBtn.style.display = "none";
+      showPendingCard(r, seatPreference);
       payBtn.scrollIntoView({ behavior: "smooth", block: "center" });
-      await new Promise((resolve) => payBtn.addEventListener("click", async () => {
-        payBtn.disabled = true; payBtn.textContent = "Paying…";
-        try {
-          const created = await post(`/api/reservations/${r.id}/pay-token`, { action: "create_order" });
-          if (created.mock) {
-            r = await post(`/api/reservations/${r.id}/pay-token`, { method: "mock" });
-          } else {
-            await loadRazorpayCheckout(created, async (resp) => {
-              r = await post(`/api/reservations/${r.id}/pay-token`, resp);
-            });
-          }
-          payBtn.remove();
-          const sb = $("#reserveForm button[type=submit]");
-          sb.disabled = false; sb.textContent = "Confirm reservation";
-          resolve();
-        } catch (err) { msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
-          payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
-      }, { once: false }));
+      const restoreSubmit = () => {
+        submitBtn.disabled = false; submitBtn.style.display = "";
+        submitBtn.textContent = "Confirm reservation";
+      };
+      const outcome = await new Promise((resolve) => {
+        const stopCountdown = startHoldCountdown(r, () => {
+          step.remove(); restoreSubmit();
+          showExpiredCard(r);
+          loadAvailability(f.date);
+          resolve("expired");
+        });
+        payBtn.addEventListener("click", async () => {
+          payBtn.disabled = true; payBtn.textContent = "Paying…";
+          try {
+            const created = await post(`/api/reservations/${r.id}/pay-token`, { action: "create_order" });
+            if (created.mock) {
+              r = await post(`/api/reservations/${r.id}/pay-token`, { method: "mock" });
+            } else {
+              await loadRazorpayCheckout(created, async (resp) => {
+                r = await post(`/api/reservations/${r.id}/pay-token`, resp);
+              });
+            }
+            stopCountdown(); step.remove(); restoreSubmit();
+            resolve("paid");
+          } catch (err) { msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
+            payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
+        });
+      });
+      if (outcome === "expired") return;
     }
     msg($("#reserveMsg"), "", true);
     showConfirmation(r, seatPreference);
@@ -710,8 +798,8 @@ function syncAuthUi() {
     ? "Hi, " + currentCustomer.name.split(" ")[0] : "Sign in";
   const note = $("#reserveAuthNote");
   if (note) note.textContent = currentCustomer
-    ? `Signed in as ${currentCustomer.name} (${currentCustomer.phone}). Today is free; future dates need a token, adjusted in your bill.`
-    : "Sign in with your phone to book — it keeps prank bookings out. Today is free; future dates need a token, adjusted in your bill.";
+    ? `Signed in as ${currentCustomer.name} (${currentCustomer.phone}).`
+    : "Sign in with your phone to book — it keeps prank bookings out.";
   if (currentCustomer) {
     const form = $("#reserveForm");
     if (form) {

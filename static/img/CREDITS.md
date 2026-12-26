@@ -25,8 +25,10 @@ source page before commercial use for a real client.
 ## Ambience / snaps additions (26 Dec 2026 redesign)
 
 All served primary from Pexels CDN (`images.pexels.com/photos/<id>/...`),
-each URL curl-verified HTTP 200 image/jpeg on 26 Dec 2026. Local copies are
-NOT deployed; CDN is the source of truth. Verify licence on the Pexels photo
+each URL curl-verified HTTP 200 image/jpeg on 26 Dec 2026. Binary JPGs
+cannot deploy via the UTF-8 snapshot push, so compressed local copies of the
+critical hero (12389014) and signature (9454726) photos are embedded as
+data URIs in static/img-fallbacks.js and swapped in if the CDN fails. Verify licence on the Pexels photo
 page before commercial client use.
 
 | Pexels ID | Used for |

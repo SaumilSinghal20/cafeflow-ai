@@ -1,3 +1,11 @@
+/* Broken-photo fallback to embedded local copies (see img-fallbacks.js). */
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== "IMG" || img.dataset.fbk) return;
+  const fb = window.CAFE_IMG_FALLBACK || {};
+  const src = fb[img.dataset.fallback] || fb.generic;
+  if (src && img.src !== src) { img.dataset.fbk = "1"; img.src = src; }
+}, true);
 /* /order — QR table ordering flow (Phase B3).
    QR entry: /order?table=W2&token=...  ·  No token: demo table picker. */
 initThemeToggle();

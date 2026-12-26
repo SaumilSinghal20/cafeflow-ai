@@ -745,3 +745,11 @@ html[data-theme="dark"] .confirmation-card{background:#241a12}
   text-decoration:none;font-weight:700;background:rgba(44,95,71,.12)}
 button:focus:not(:focus-visible),a:focus:not(:focus-visible),
 [tabindex]:focus:not(:focus-visible){outline:none}
+
+/* reviewer round 5: image fallbacks, single token CTA, hold countdown */
+img{background:#2b2118}
+.hero-photo,.sig-media,.side-photo,.filmstrip figure,.table-detail figure{background:#241a12}
+.availability-head{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.token-step{margin-top:.8rem}
+.hold-countdown{font-weight:700;color:var(--caramel);margin:.2rem 0 .6rem;font-variant-numeric:tabular-nums}
+#payTokenBtn{width:100%}

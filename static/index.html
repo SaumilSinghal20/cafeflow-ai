@@ -53,7 +53,7 @@
 <section class="hero" id="top">
   <canvas id="themeEffect" class="theme-effect" aria-hidden="true"></canvas>
   <div class="hero-photo" aria-hidden="true">
-    <img id="heroImg" src="https://images.pexels.com/photos/12389014/pexels-photo-12389014.jpeg?auto=compress&cs=tinysrgb&w=1920" alt="" fetchpriority="high">
+    <img id="heroImg" data-fallback="hero" src="https://images.pexels.com/photos/12389014/pexels-photo-12389014.jpeg?auto=compress&cs=tinysrgb&w=1920" alt="" fetchpriority="high">
   </div>
   <div class="hero-inner">
     <div class="hero-copy">
@@ -174,7 +174,7 @@
       <!-- honeypot: hidden from humans, bots fill it (anti-prank) -->
       <input name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
       <p class="form-note" id="reservePolicyNote" role="status"></p>
-      <p class="form-note" id="reserveAuthNote">Book up to 7 days ahead. Same-day booking is free; future dates need a token, adjusted in your bill. Sign in with your phone to book.</p>
+      <p class="form-note" id="reserveAuthNote">Book up to 7 days ahead. Sign in with your phone to book.</p>
       <button class="btn wide" type="submit">Confirm reservation</button>
       <p class="form-msg" id="reserveMsg"></p>
     </form>
@@ -184,7 +184,7 @@
   <!-- -------------------------------------------------------- SIGNATURE -->
   <section id="signature" class="signature">
     <div class="sig-media reveal">
-      <img src="https://images.pexels.com/photos/9454726/pexels-photo-9454726.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Double espresso cascading into cold milk over ice" loading="lazy" decoding="async">
+      <img data-fallback="signature" src="https://images.pexels.com/photos/9454726/pexels-photo-9454726.jpeg?auto=compress&cs=tinysrgb&w=1400" alt="Double espresso cascading into cold milk over ice" loading="lazy" decoding="async">
     </div>
     <div class="sig-copy reveal">
       <p class="eyebrow light">03 · The one people come back for</p>
@@ -384,6 +384,7 @@
   <a class="btn wide" href="#reserve" id="listReserve">Reserve &amp; try these</a>
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
+<script src="/img-fallbacks.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
