@@ -30,10 +30,11 @@ class ProviderError(Exception):
 
 def settings_from_config(config):
     get = config.get if hasattr(config, "get") else lambda k, d=None: d
+    clean = lambda v: str(v or "").strip().strip('"').strip("'").strip()
     return {
-        "groq_api_key": get("GROQ_API_KEY", "") or "",
-        "groq_model": get("GROQ_MODEL", "") or "llama-3.1-8b-instant",
-        "gemini_api_key": get("GEMINI_API_KEY", "") or "",
+        "groq_api_key": clean(get("GROQ_API_KEY", "")),
+        "groq_model": clean(get("GROQ_MODEL", "")) or "llama-3.1-8b-instant",
+        "gemini_api_key": clean(get("GEMINI_API_KEY", "")),
         "gemini_image_model": get("GEMINI_IMAGE_MODEL", "")
         or "gemini-2.5-flash-image",
         "transport": get("AI_TRANSPORT"),
@@ -64,8 +65,22 @@ def _post_json(url, payload, headers, transport, timeout=20):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        # Safe diagnostics: HTTP status + provider error code/message only.
+        # Never the key, request payload, or headers.
+        detail = ""
+        try:
+            body = json.loads(e.read().decode())
+            err = body.get("error") or {}
+            if isinstance(err, dict):
+                detail = f" {err.get('code') or err.get('status') or ''} {err.get('message', '')}".strip()
+            elif isinstance(err, str):
+                detail = err
+        except Exception:
+            pass
+        raise ProviderError(
+            f"AI provider HTTP {e.code}{(': ' + detail[:180]) if detail else ''}")
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        # Deliberately generic: no key, no payload, no provider body.
         raise ProviderError(f"AI provider request failed ({type(e).__name__}).")
 
 

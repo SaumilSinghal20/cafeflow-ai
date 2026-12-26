@@ -9,6 +9,7 @@ from flask import (Blueprint, Response, current_app, jsonify, request,
 
 import banner_designer
 import core
+import messaging
 import themes as theme_svc
 from ..auth import client_ip, rate_limited
 from ..db import get_db
@@ -192,6 +193,7 @@ def create_reservation():
             deposit_paid=deposit_paid,
             table_code=data.get("table_code"),
             token_amount_paise=token_amount,
+            messaging_settings=messaging.settings_from_config(cfg),
         )
         return jsonify(r), 201
     except core.SlotFullError as e:

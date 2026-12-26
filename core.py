@@ -319,7 +319,8 @@ TABLE_CODES = ["W1","W2","W3","C1","C2","S1","S2","S3","G1","B1","B2","B3"]
 def create_reservation(conn, name, phone, res_date, res_time, party_size,
                        source_ip=None, hold_minutes=0, free_party_cap=None,
                        walkin_buffer_fraction=0.0, deposit_paid=False,
-                       table_code=None, token_amount_paise=0):
+                       table_code=None, token_amount_paise=0,
+                       messaging_settings=None):
     """Create a reservation. Defaults preserve the original demo behaviour
     (instant confirm, full capacity); the Flask API passes the anti-prank
     policy (hold_minutes=10, free_party_cap=6, walkin_buffer_fraction=0.20).
@@ -434,14 +435,31 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
     checkin_pin = None
     if token_status == "paid":
         checkin_pin = _issue_checkin_pin(conn, cur.lastrowid)
-    if hold_minutes:
-        # Routed through messaging provider (mock log in demo; WhatsApp
-        # Cloud when env-configured, code never returned there).
+    if hold_minutes and token_status == "pending":
+        messaging.send_message(
+            conn, phone,
+            f"Brew & Bean: table {table_code or ''} held for {res_date} "
+            f"{res_time}. Pay the ₹{token_amount_paise // 100} token within "
+            f"{hold_minutes} minutes to confirm booking {code}; token is "
+            f"adjusted in your bill.",
+            customer_id=customer_id, settings=messaging_settings,
+            kind="booking")
+    elif hold_minutes:
         messaging.send_message(
             conn, phone,
             f"Brew & Bean: your table hold code is {confirm_code}. "
             f"Confirm within {hold_minutes} minutes or the hold expires.",
-            customer_id=customer_id)
+            customer_id=customer_id, settings=messaging_settings,
+            kind="booking")
+    else:
+        # Booking confirmation (mock log / Twilio sandbox / Meta cloud).
+        messaging.send_message(
+            conn, phone,
+            f"Brew & Bean: booking {code} confirmed for {res_date} at "
+            f"{res_time}, table {table_code or 'assigned on arrival'}, "
+            f"{party_size} guest(s). Show this code at the counter.",
+            customer_id=customer_id, settings=messaging_settings,
+            kind="booking")
     conn.commit()
     result = {"id": cur.lastrowid, "confirmation_code": code, "date": res_date,
               "time": res_time, "party_size": party_size, "status": status,

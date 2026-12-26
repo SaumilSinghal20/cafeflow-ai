@@ -151,3 +151,38 @@ A real cafe client, real customers, live WhatsApp campaigns, payments
 processed, or revenue — none of that has happened yet. Next production
 steps: Postgres + backups, real Razorpay/WhatsApp accounts, POS import,
 multi-cafe tenancy.
+
+## AI Data Assistant, AI Banner Designer, Twilio WhatsApp
+
+- **AI Data Assistant** (admin, owner + manager read-only): plain
+  English/Hinglish prompt -> allowlisted intent -> fixed parameterized
+  read-only query (never raw SQL from user/model, no mutations). Sales,
+  entries/transactions, token payments, refunds/credits, bookings,
+  no-shows/late guests, top items, repeat/inactive customers, coupon
+  redemptions, kitchen orders, staff audit, feedback, customer lookup.
+  Phones masked to last 4 (owner phone lookup may unmask). Groq
+  (`GROQ_API_KEY`, fast `llama-3.1-8b-instant`, 4s timeout) only picks an
+  allowlisted intent; rules fallback is instant. Indexed queries +
+  20s aggregate result cache; answer shows intent, date range, query,
+  provider, timing, cache.
+- **AI Banner Designer** (admin, owner): prompt -> **instant** preview
+  (rules + pre-designed pack photo), then async background enrichment
+  (Groq copy + Gemini image via `GEMINI_API_KEY`, compressed to
+  WebP/JPEG <=1200px) with status polling; identical prompts hit the
+  prompt cache (zero new provider calls). Publish requires an
+  owner-entered coupon code (never invented) with per-customer/total
+  redemption limits; live on homepage + QR ordering via `/api/banner`,
+  cached SVG with ETag at `/api/banner/<id>.svg`, auto-expires after
+  end date (IST). Version history, unpublish, rollback. Without keys
+  or on quota/error, labelled pack-photo fallback — preview never waits.
+- **Twilio WhatsApp Sandbox** (free demo, no Facebook): set
+  `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+  `TWILIO_WHATSAPP_FROM=whatsapp:+1...` and
+  `WHATSAPP_DEMO_RECIPIENTS=<joined demo number>`. Recipient must join
+  the Twilio sandbox from their phone first; sends to anyone not on the
+  allowlist are logged `skipped_demo_guard` and never sent. OTP, offer
+  campaigns and booking confirmations route through it; without creds
+  everything falls back to labelled mock log. Meta Cloud API remains an
+  alternative (`WHATSAPP_PROVIDER=meta`).
+- All keys are server-side env only, never logged or returned;
+  `/api/health` and admin status show configured booleans only.

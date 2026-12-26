@@ -422,8 +422,9 @@ async function loadWhatsappPanel() {
     const r = await api("/api/owner/whatsapp/status");
     const w = r.whatsapp;
     box.innerHTML =
-      `<p><strong>${w.cloud_configured ? "WhatsApp Cloud connected" : "Mock mode — nothing really sent"}</strong></p>` +
+      `<p><strong>${w.twilio_configured ? "Twilio WhatsApp Sandbox connected" : w.cloud_configured ? "WhatsApp Cloud connected" : "Mock mode — nothing really sent"}</strong></p>` +
       `<p class="muted">Provider: ${w.provider}` +
+      (w.twilio_from_masked ? ` · Sandbox sender ${w.twilio_from_masked} (recipient must join sandbox + be allowlisted)` : "") +
       (w.phone_number_id_masked ? ` · Phone ID ${w.phone_number_id_masked}` : "") +
       `<br>OTP template: ${w.otp_template} (${w.otp_language})${w.otp_button ? " + copy-code button" : ""}` +
       `<br>Offer template: ${w.offer_template}` +

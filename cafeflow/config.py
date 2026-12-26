@@ -69,6 +69,13 @@ class Config:
     WHATSAPP_DEMO_TEXT = os.environ.get("WHATSAPP_DEMO_TEXT", "0")
     WHATSAPP_DEMO_RECIPIENTS = os.environ.get("WHATSAPP_DEMO_RECIPIENTS", "")
     WHATSAPP_TRANSPORT = None  # injectable in tests only
+    # Twilio WhatsApp Sandbox (free demo, no Facebook): env-gated,
+    # server-side only. Recipients must join sandbox + be allowlisted.
+    WHATSAPP_PROVIDER = os.environ.get("WHATSAPP_PROVIDER", "")
+    TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
+    TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
+    TWILIO_WHATSAPP_FROM = os.environ.get("TWILIO_WHATSAPP_FROM", "")
+    TWILIO_DEMO_RECIPIENTS = os.environ.get("TWILIO_DEMO_RECIPIENTS", "")
     # AI providers (owner data assistant + banner designer): env-gated,
     # server-side only, never sent to browser. Absent -> rule-based /
     # theme-pack fallback, clearly labelled in admin.

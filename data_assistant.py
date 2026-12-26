@@ -755,8 +755,8 @@ def answer(conn, query, role="owner", staff_username=None, settings=None,
             try:
                 intent, params = classify_groq(query, settings)
                 provider = "groq"
-            except ai_providers.ProviderError:
-                provider = "rules (Groq unavailable, fell back)"
+            except ai_providers.ProviderError as e:
+                provider = f"rules (Groq unavailable: {e}; fell back)"
         if limit is not None:
             params["limit"] = max(1, min(int(limit), MAX_LIMIT))
         if offset is not None:

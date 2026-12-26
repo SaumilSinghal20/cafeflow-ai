@@ -23,6 +23,7 @@ import ai_providers
 import banner_designer
 import core
 import data_assistant
+import messaging
 import orders as order_svc
 import seed as seed_mod
 from cafeflow import create_app
@@ -421,6 +422,69 @@ class TestPerformance(AiBase):
         self.assertEqual(r2.status_code, 304)
         self.assertEqual(self.client.get("/api/banner/99999.svg").status_code,
                          404)
+
+
+class TestTwilioWhatsApp(AiBase):
+    SETTINGS = {"twilio_account_sid": "ACtest", "twilio_auth_token": "test-token",
+                "twilio_whatsapp_from": "whatsapp:+14155238886",
+                "demo_recipients": ["9811111111"]}
+
+    def test_twilio_send_allowlist_and_guard(self):
+        conn = core.connect(self.db_path)
+        calls = []
+        def transport(url, form, token):
+            calls.append((url, form))
+            assert token == "test-token"
+            return {"sid": "SM123", "status": "queued"}
+        s = {**self.SETTINGS, "transport": transport}
+        r = messaging.send_message(conn, "9811111111", "OTP 123456",
+                                   settings=s, kind="otp",
+                                   template_params=["123456"])
+        self.assertEqual(r["status"], "sent")
+        self.assertEqual(r["provider"], "twilio_whatsapp_sandbox")
+        self.assertEqual(calls[0][1]["To"], "whatsapp:+919811111111")
+        self.assertEqual(calls[0][1]["From"], "whatsapp:+14155238886")
+        # Non-allowlisted: guarded, no provider call.
+        r2 = messaging.send_message(conn, "9899999999", "hi", settings=s)
+        self.assertEqual(r2["status"], "skipped_demo_guard")
+        self.assertEqual(len(calls), 1)
+        # No allowlist at all: also guarded (demo safety).
+        s2 = {**self.SETTINGS, "demo_recipients": [], "transport": transport}
+        self.assertEqual(messaging.send_message(
+            conn, "9811111111", "hi", settings=s2)["status"],
+            "skipped_demo_guard")
+        # Status never exposes credentials.
+        status = messaging.provider_status(s)
+        self.assertTrue(status["twilio_configured"])
+        self.assertNotIn("test-token", json.dumps(status))
+        conn.close()
+
+    def test_twilio_failure_and_mock_fallback(self):
+        conn = core.connect(self.db_path)
+        def boom(url, form, token):
+            return {"error_code": 63016, "error_message": "outside window"}
+        s = {**self.SETTINGS, "transport": boom}
+        r = messaging.send_message(conn, "9811111111", "hi", settings=s)
+        self.assertEqual(r["status"], "failed")
+        self.assertIn("63016", r["detail"])
+        # No creds -> mock fallback.
+        r2 = messaging.send_message(conn, "9811111111", "hi", settings={})
+        self.assertEqual(r2["status"], "mock_sent")
+        conn.close()
+
+    def test_booking_confirmation_message_logged(self):
+        conn = core.connect(self.db_path)
+        tomorrow = (core.today() + timedelta(days=1)).isoformat()
+        # Same-day-free path is confirmed immediately; use today future slot
+        # via tomorrow with deposit paid to avoid token hold.
+        r = core.create_reservation(conn, "Guest", "9811111111", tomorrow,
+                                    "19:00", 2, deposit_paid=True)
+        rows = conn.execute(
+            "SELECT body, status FROM message_log ORDER BY id DESC LIMIT 3"
+        ).fetchall()
+        self.assertTrue(any(r["confirmation_code"] in row["body"]
+                            and "confirmed" in row["body"] for row in rows))
+        conn.close()
 
 
 if __name__ == "__main__":

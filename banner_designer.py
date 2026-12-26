@@ -355,8 +355,8 @@ def _enrich(conn, template_id, parsed, settings, use_gemini):
                     updates.update({"headline": parsed["headline"],
                                     "subheadline": parsed["subheadline"]})
                     provider_parts.append("groq-copy")
-            except ai_providers.ProviderError:
-                provider_parts.append("groq-unavailable")
+            except ai_providers.ProviderError as e:
+                provider_parts.append(f"groq-unavailable[{e}]")
         if use_gemini and settings and settings.get("gemini_api_key"):
             try:
                 image_prompt = (
@@ -371,8 +371,8 @@ def _enrich(conn, template_id, parsed, settings, use_gemini):
                         settings, image_prompt),
                     "image_kind": "gemini"})
                 provider_parts.append("gemini-image")
-            except ai_providers.ProviderError:
-                provider_parts.append("gemini-unavailable-pack-photo")
+            except ai_providers.ProviderError as e:
+                provider_parts.append(f"gemini-unavailable[{e}]-pack-photo")
     if updates.get("image_kind") != "gemini" and "cache" not in provider_parts:
         provider_parts.append("pack-photo")
     updates["provider"] = "+".join(provider_parts)

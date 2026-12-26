@@ -1,9 +1,14 @@
 """WhatsApp messaging abstraction (B4 + demo integration).
 
 MockProvider (default): message_log rows only, nothing leaves machine.
+TwilioWhatsAppProvider: Twilio WhatsApp Sandbox (free demo, user-chosen,
+no Facebook) when TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN +
+TWILIO_WHATSAPP_FROM are set. Sandbox recipients must first join the
+sandbox from their phone; sends are restricted to the demo allowlist
+(WHATSAPP_DEMO_RECIPIENTS / TWILIO_DEMO_RECIPIENTS) — everyone else is
+logged `skipped_demo_guard`, nothing is sent.
 WhatsAppCloudProvider: Meta Cloud API, only when WHATSAPP_TOKEN +
-WHATSAPP_PHONE_NUMBER_ID set. Meta test number = free, up to 5 verified
-recipients — see WHATSAPP_DEMO.md.
+WHATSAPP_PHONE_NUMBER_ID set (kept as alternative).
 
 WHATSAPP_DEMO_RECIPIENTS restricts cloud sends to those numbers; others
 logged `skipped_demo_guard`. OTP uses authentication template
@@ -12,8 +17,10 @@ WHATSAPP_DEMO_TEXT=1 and template fails. Campaigns use
 WHATSAPP_OFFER_TEMPLATE when set. Meta errors parsed into
 message_log.detail; token never logged.
 """
+import base64
 import json
 import os
+import urllib.parse
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -52,8 +59,14 @@ def settings_from_config(config):
         "offer_template": get("WHATSAPP_OFFER_TEMPLATE", "") or "",
         "offer_language": get("WHATSAPP_OFFER_LANGUAGE", "en") or "en",
         "demo_text": _truthy(get("WHATSAPP_DEMO_TEXT", "0")),
-        "demo_recipients": _parse_recipients(get("WHATSAPP_DEMO_RECIPIENTS", "")),
+        "demo_recipients": _parse_recipients(
+            get("WHATSAPP_DEMO_RECIPIENTS", "")
+            or get("TWILIO_DEMO_RECIPIENTS", "")),
         "transport": get("WHATSAPP_TRANSPORT", None),
+        "provider_choice": str(get("WHATSAPP_PROVIDER", "") or "").lower(),
+        "twilio_account_sid": get("TWILIO_ACCOUNT_SID", "") or "",
+        "twilio_auth_token": get("TWILIO_AUTH_TOKEN", "") or "",
+        "twilio_whatsapp_from": get("TWILIO_WHATSAPP_FROM", "") or "",
     }
 
 
@@ -201,8 +214,124 @@ class WhatsAppCloudProvider:
                 "detail": detail}
 
 
+class TwilioWhatsAppProvider:
+    """Twilio WhatsApp Sandbox: POST Messages.json, Basic auth, form body.
+    Free-form text (sandbox session window); OTP/offer/booking bodies are
+    built by callers. Allowlist is mandatory in demo: no allowlist, no
+    real send. Auth token never logged or returned."""
+    name = "twilio_whatsapp_sandbox"
+    channel = "whatsapp_twilio"
+
+    def __init__(self, account_sid, auth_token, whatsapp_from,
+                 transport=None, demo_recipients=None):
+        if not account_sid or not auth_token or not whatsapp_from:
+            raise ValueError(
+                "TwilioWhatsAppProvider requires TWILIO_ACCOUNT_SID, "
+                "TWILIO_AUTH_TOKEN and TWILIO_WHATSAPP_FROM env vars.")
+        self.account_sid = account_sid
+        self._auth_token = auth_token
+        sender = str(whatsapp_from).strip()
+        if not sender.startswith("whatsapp:"):
+            sender = "whatsapp:" + ("+" + normalize_wa_id(sender)
+                                    if not sender.startswith("+") else sender)
+        self.whatsapp_from = sender
+        self._transport = transport
+        self.demo_recipients = _parse_recipients(demo_recipients or [])
+
+    def _post(self, form):
+        url = (f"https://api.twilio.com/2010-04-01/Accounts/"
+               f"{self.account_sid}/Messages.json")
+        if self._transport is not None:
+            return self._transport(url, form, self._auth_token)
+        data = urllib.parse.urlencode(form).encode()
+        basic = base64.b64encode(
+            f"{self.account_sid}:{self._auth_token}".encode()).decode()
+        req = urllib.request.Request(
+            url, data=data,
+            headers={"Authorization": f"Basic {basic}",
+                     "Content-Type": "application/x-www-form-urlencoded"},
+            method="POST")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode())
+
+    def _guarded(self, conn, phone, body, customer_id, campaign_id):
+        if not self.demo_recipients:
+            detail = ("Twilio sandbox guard: set WHATSAPP_DEMO_RECIPIENTS "
+                      "to the joined demo number(s); real send skipped.")
+        elif normalize_wa_id(phone) not in self.demo_recipients:
+            detail = ("Twilio sandbox guard: number not in demo allowlist "
+                      "(recipient must join the sandbox first); skipped.")
+        else:
+            return None
+        _log(conn, campaign_id, customer_id, self.channel, body,
+             "skipped_demo_guard", detail)
+        return {"provider": self.name, "status": "skipped_demo_guard",
+                "phone": phone, "detail": detail}
+
+    def send_text(self, conn, phone, body, customer_id=None, campaign_id=None):
+        blocked = self._guarded(conn, phone, body, customer_id, campaign_id)
+        if blocked:
+            return blocked
+        form = {"From": self.whatsapp_from,
+                "To": "whatsapp:+" + normalize_wa_id(phone),
+                "Body": body}
+        try:
+            resp = self._post(form)
+            if isinstance(resp, dict) and resp.get("error_code"):
+                status = "failed"
+                detail = (f"Twilio error {resp.get('error_code')}: "
+                          f"{resp.get('error_message', '')}")[:300]
+            elif isinstance(resp, dict) and resp.get("sid"):
+                status, detail = "sent", resp["sid"]
+            else:
+                status, detail = "failed", "Twilio returned no message SID."
+        except Exception as e:
+            status = "failed"
+            detail = parse_twilio_error(e)
+        _log(conn, campaign_id, customer_id, self.channel, body, status, detail)
+        return {"provider": self.name, "status": status, "phone": phone,
+                "detail": detail}
+
+    def send_template(self, conn, phone, template, params=None,
+                      customer_id=None, campaign_id=None, **kw):
+        # Sandbox has no Meta templates; caller-built body is sent as text
+        # via send_message. Direct template calls degrade to a labelled text.
+        body = kw.get("body") or f"{template}: {' '.join(map(str, params or []))}"
+        return self.send_text(conn, phone, body, customer_id, campaign_id)
+
+
+def parse_twilio_error(exc):
+    """Twilio error code/message only — never credentials."""
+    body = None
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = json.loads(exc.read().decode())
+        except Exception:
+            body = None
+    elif isinstance(body, dict):
+        pass
+    if isinstance(body, dict) and body.get("code"):
+        return f"Twilio error {body['code']}: {body.get('message', '')}"[:300]
+    return f"Twilio request failed ({type(exc).__name__})."
+
+
+def _twilio_configured(s):
+    return bool(s.get("twilio_account_sid") and s.get("twilio_auth_token")
+                and s.get("twilio_whatsapp_from"))
+
+
 def get_provider(settings=None):
     s = settings or settings_from_env()
+    choice = s.get("provider_choice") or ""
+    # User chose Twilio sandbox (no Facebook): Twilio wins when configured,
+    # unless WHATSAPP_PROVIDER explicitly says meta/mock.
+    if choice != "mock" and choice != "meta" and _twilio_configured(s):
+        return TwilioWhatsAppProvider(
+            s["twilio_account_sid"], s["twilio_auth_token"],
+            s["twilio_whatsapp_from"], transport=s.get("transport"),
+            demo_recipients=s.get("demo_recipients"))
+    if choice == "twilio":
+        return MockProvider()  # requested but creds missing: safe fallback
     if s.get("token") and s.get("phone_number_id"):
         return WhatsAppCloudProvider(
             s["token"], s["phone_number_id"], s.get("api_version", "v21.0"),
@@ -215,10 +344,15 @@ def provider_status(settings=None):
     """Admin-safe status: no token, masked phone_number_id."""
     s = settings or settings_from_env()
     cloud = bool(s.get("token") and s.get("phone_number_id"))
+    twilio = _twilio_configured(s) and s.get("provider_choice") not in ("mock", "meta")
     pid = str(s.get("phone_number_id") or "")
+    sender = str(s.get("twilio_whatsapp_from") or "")
     return {
-        "provider": "whatsapp_cloud" if cloud else "whatsapp_mock",
-        "cloud_configured": cloud,
+        "provider": ("twilio_whatsapp_sandbox" if twilio else
+                     "whatsapp_cloud" if cloud else "whatsapp_mock"),
+        "cloud_configured": cloud or twilio,
+        "twilio_configured": twilio,
+        "twilio_from_masked": ("…" + sender[-4:]) if len(sender) > 4 else "",
         "phone_number_id_masked": ("…" + pid[-4:]) if len(pid) > 4 else ("set" if pid else ""),
         "otp_template": s.get("otp_template", "cafeflow_otp"),
         "otp_language": s.get("otp_language", "en"),
@@ -239,6 +373,8 @@ def send_message(conn, phone, body, customer_id=None, campaign_id=None,
     s = settings if settings is not None else settings_from_env()
     provider = get_provider(s)
     if not isinstance(provider, WhatsAppCloudProvider):
+        # Mock + Twilio sandbox both send the caller-built body as text
+        # (OTP code, offer copy, booking confirmation are in `body`).
         return provider.send_text(conn, phone, body, customer_id=customer_id,
                                   campaign_id=campaign_id)
     if kind == "otp":
