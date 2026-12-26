@@ -76,6 +76,7 @@ class Config:
     TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
     TWILIO_WHATSAPP_FROM = os.environ.get("TWILIO_WHATSAPP_FROM", "")
     TWILIO_DEMO_RECIPIENTS = os.environ.get("TWILIO_DEMO_RECIPIENTS", "")
+    TWILIO_CONTENT_SID = os.environ.get("TWILIO_CONTENT_SID", "")
     # AI providers (owner data assistant + banner designer): env-gated,
     # server-side only, never sent to browser. Absent -> rule-based /
     # theme-pack fallback, clearly labelled in admin.

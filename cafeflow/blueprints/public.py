@@ -283,6 +283,36 @@ def chat():
     return jsonify({"reply": core.chat_reply(get_db(), data.get("message"))})
 
 
+@bp.post("/api/whatsapp/inbound")
+def whatsapp_inbound():
+    """Twilio inbound WhatsApp webhook: customer messages first, we reply
+    free-form TwiML inside the 24h session window (no template/upgrade
+    needed on the trial sender). Signature-validated when
+    TWILIO_AUTH_TOKEN is configured."""
+    import whatsapp_inbound as wa_in
+    if rate_limited(f"wa-in:{client_ip()}", 120, 3600):
+        return Response(wa_in.twiml("Too many messages — please call "
+                                     "the cafe."), mimetype="text/xml")
+    params = {k: v for k, v in request.form.items()}
+    auth_token = current_app.config.get("TWILIO_AUTH_TOKEN", "")
+    if auth_token:
+        host = request.headers.get("X-Forwarded-Host") or request.host
+        proto = request.headers.get("X-Forwarded-Proto", "https")
+        urls = [request.url,
+                f"{proto}://{host}{request.path}",
+                f"https://{host}{request.path}",
+                wa_in.SITE + request.path]
+        if not wa_in.signature_valid(
+                auth_token, urls, params,
+                request.headers.get("X-Twilio-Signature", "")):
+            return Response("Invalid signature", status=403,
+                            mimetype="text/plain")
+    xml = wa_in.handle_inbound(get_db(), params.get("From", ""),
+                               params.get("Body", ""),
+                               params.get("MessageSid", ""))
+    return Response(xml, mimetype="text/xml")
+
+
 @bp.post("/api/redeem")
 def redeem():
     data = json_body(request)

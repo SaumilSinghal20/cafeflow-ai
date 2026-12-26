@@ -184,5 +184,18 @@ multi-cafe tenancy.
   campaigns and booking confirmations route through it; without creds
   everything falls back to labelled mock log. Meta Cloud API remains an
   alternative (`WHATSAPP_PROVIDER=meta`).
+- **Inbound WhatsApp replies** (`POST /api/whatsapp/inbound`): Twilio
+  trial senders reject business-initiated free-form messages (21654,
+  template required) and trial accounts can't create templates — but
+  when the customer messages first, replies inside the 24h session
+  window are free-form. Set this webhook URL in Twilio's Try out
+  WhatsApp panel ("When a message comes in"):
+  `https://cafeflow-ai.onrender.com/api/whatsapp/inbound`.
+  Customer sends MENU / BOOK / OFFER / ORDER / HELP (or just "hi") and
+  gets menu highlights, reservation link, live banner/offer coupon (or
+  an honest "no live offer"), or QR ordering link as a TwiML reply.
+  Requests are validated with `X-Twilio-Signature` when
+  `TWILIO_AUTH_TOKEN` is set (403 otherwise); inbound/outbound are
+  logged in `message_log` with the phone masked to last 4.
 - All keys are server-side env only, never logged or returned;
   `/api/health` and admin status show configured booleans only.
