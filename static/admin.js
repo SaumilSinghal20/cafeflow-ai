@@ -1,5 +1,6 @@
 /* /admin — owner dashboard (moved off the public page). */
 initThemeToggle();
+let staffRole = null;  // B4: declared early, auto-login below uses it
 function msg(el, text, ok) { el.textContent = text; el.className = "form-msg " + (ok ? "ok" : "err"); }
 function table(rows) {
   if (!rows || !rows.length) return "<p class='muted'>No rows.</p>";
@@ -17,7 +18,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
   try {
-    await post("/api/owner/login", f);
+    await post("/api/staff/login", f);
     msg($("#loginMsg"), "Logged in (demo).", true);
     $("#dashboard").classList.remove("hidden");
     loadDashboard();
@@ -36,8 +37,12 @@ async function loadDashboard() {
   $("#resList").innerHTML = table(res.reservations.slice(0, 10));
   const fb = await api("/api/owner/feedback");
   $("#fbList").innerHTML = table(fb.feedback.slice(0, 10));
-  const inactive = await api("/api/owner/inactive?days=45&limit=10");
-  $("#inactiveList").innerHTML = `<p class="muted">${inactive.total} customers inactive 45+ days. Longest inactive:</p>` + table(inactive.customers);
+  if (staffRole === "owner" || !staffRole) {
+    try {
+      const inactive = await api("/api/owner/inactive?days=45&limit=10");
+      $("#inactiveList").innerHTML = `<p class="muted">${inactive.total} customers inactive 45+ days. Longest inactive:</p>` + table(inactive.customers);
+    } catch { /* owner-only panel */ }
+  }
   loadOrdersPanel();
   loadQrPanel();
   loadSuspiciousPanel();
@@ -190,3 +195,133 @@ $("#campaignForm").addEventListener("submit", async (e) => {
 api("/api/owner/metrics").then(() => {
   $("#dashboard").classList.remove("hidden"); loadDashboard();
 }).catch(() => {});
+
+/* ------------------------------------------------------------ B4 panels */
+async function applyRole() {
+  try {
+    const { staff } = await api("/api/staff/me");
+    staffRole = staff.role;
+    $("#staffWho").textContent = `Signed in as ${staff.username} (${staff.role})`;
+    document.querySelectorAll("[data-owner-only]").forEach((el) => {
+      el.classList.toggle("hidden", staffRole !== "owner");
+    });
+  } catch { /* not signed in yet */ }
+}
+async function loadStaffPanel() {
+  if (staffRole !== "owner") return;
+  try {
+    const { staff } = await api("/api/owner/staff");
+    $("#staffList").innerHTML = `<table><thead><tr><th>User</th><th>Role</th><th>Active</th><th>Last login</th><th></th></tr></thead><tbody>${
+      staff.map((u) => `<tr><td>${esc(u.username)}</td><td>${esc(u.role)}</td>
+        <td>${u.active ? "yes" : "no"}</td><td>${esc(u.last_login_at || "—")}</td>
+        <td><button class="btn ghost small" data-staff-toggle="${u.id}" data-active="${u.active}">${u.active ? "Deactivate" : "Activate"}</button>
+        <button class="btn ghost small" data-staff-reset="${u.id}">Reset password</button></td></tr>`).join("")
+    }</tbody></table>`;
+    document.querySelectorAll("[data-staff-toggle]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const action = b.dataset.active === "true" ? "deactivate" : "activate";
+        try { await post(`/api/owner/staff/${b.dataset.staffToggle}/${action}`); loadStaffPanel(); }
+        catch (e) { msg($("#staffMsg"), e.message, false); }
+      }));
+    document.querySelectorAll("[data-staff-reset]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const pw = prompt("New password (8+ characters):");
+        if (!pw) return;
+        try {
+          await post(`/api/owner/staff/${b.dataset.staffReset}/reset-password`, { password: pw });
+          msg($("#staffMsg"), "Password reset.", true);
+        } catch (e) { msg($("#staffMsg"), e.message, false); }
+      }));
+  } catch (e) { $("#staffList").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+$("#staffForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  try {
+    const r = await post("/api/owner/staff", f);
+    msg($("#staffMsg"), `Staff ${r.staff.username} (${r.staff.role}) created.`, true);
+    e.target.reset(); loadStaffPanel();
+  } catch (err) { msg($("#staffMsg"), err.message, false); }
+});
+
+let themeParsed = null;
+function renderThemePreview(p) {
+  const el = $("#themePreview");
+  el.classList.remove("hidden");
+  const vars = Object.entries(p.vars || {}).map(([k, v]) => `${k}:${v}`).join(";");
+  el.innerHTML = `<div class="theme-preview-inner" style="${esc(vars)}">
+    <p class="eyebrow">${esc(p.label)} · ${esc(p.starts_on)} to ${esc(p.ends_on)} · effect: ${esc(p.effect)}</p>
+    <h3>${esc(p.greeting)}</h3>
+    <p>${p.discount_percent ? `${p.discount_percent}% off ${esc(p.category || "everything")}` : "No offer in prompt"} · Spotlight: ${esc(p.spotlight)}</p>
+    <p class="muted small">Preview only — add your coupon code and activate. Auto-reverts after ${esc(p.ends_on)}.</p></div>`;
+}
+async function loadThemePanel() {
+  try {
+    const { theme } = await api("/api/owner/theme");
+    $("#themeCurrent").textContent = theme
+      ? `Active: ${theme.label} (${theme.starts_on} to ${theme.ends_on}) · code ${theme.coupon_code}`
+      : "No festival theme active.";
+  } catch { /* manager/owner only */ }
+}
+$("#themePreviewBtn").addEventListener("click", async () => {
+  const f = Object.fromEntries(new FormData($("#themeForm")));
+  try {
+    themeParsed = await post("/api/owner/theme/preview", { prompt: f.prompt });
+    renderThemePreview(themeParsed);
+    msg($("#themeMsg"), "Preview ready. Enter your coupon code to activate.", true);
+  } catch (e) { msg($("#themeMsg"), e.message, false); }
+});
+$("#themeForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  try {
+    const r = await post("/api/owner/theme/activate", f);
+    msg($("#themeMsg"), `${r.message} Code ${r.coupon_code} is live on the website.`, true);
+    loadThemePanel(); loadDashboard();
+  } catch (err) { msg($("#themeMsg"), err.message, false); }
+});
+$("#themeOffBtn").addEventListener("click", async () => {
+  try {
+    await post("/api/owner/theme/deactivate");
+    msg($("#themeMsg"), "Theme turned off. Normal site restored.", true);
+    loadThemePanel();
+  } catch (e) { msg($("#themeMsg"), e.message, false); }
+});
+
+let deadSuggestion = null;
+async function loadDeadHours() {
+  try {
+    const p = await api("/api/owner/dead-hours");
+    deadSuggestion = p.suggestion;
+    const slots = (p.quiet_slots || []).slice(0, 5).map((s) =>
+      `<tr><td>${esc(s.weekday_name)}</td><td>${esc(s.time)}</td><td>~${s.occupancy_pct}% full</td><td>${s.avg_covers} avg covers</td></tr>`).join("");
+    $("#deadHours").innerHTML = `
+      ${p.suggestion ? `<p><strong>${esc(p.suggestion.angle)}:</strong> ${esc(p.suggestion.pitch)}</p>` : "<p>No quiet slot detected yet — more order history will sharpen this.</p>"}
+      <p class="muted">${esc(p.segment_note)} Segment: <strong>${p.segment_size}</strong> customers.</p>
+      ${slots ? `<div class="table-wrap"><table><thead><tr><th>Day</th><th>Time</th><th>Occupancy</th><th>Covers</th></tr></thead><tbody>${slots}</tbody></table></div>` : ""}`;
+  } catch (e) { $("#deadHours").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+$("#deadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  f.discount_percent = Number(f.discount_percent);
+  if (deadSuggestion) {
+    f.category = deadSuggestion.category;
+    f.weekday_name = deadSuggestion.weekday_name;
+    f.time = deadSuggestion.time;
+  }
+  try {
+    const r = await post("/api/owner/dead-hours/approve", f);
+    msg($("#deadMsg"),
+      `Approved with your code ${r.coupon_code}: ${r.recipients_messaged_mock} mock WhatsApp messages logged to consent segment (valid till ${r.ends_on}).`, true);
+    loadDashboard();
+  } catch (err) { msg($("#deadMsg"), err.message, false); }
+});
+
+/* Hook B4 panels into dashboard load + role gating. */
+const _loadDashboard = loadDashboard;
+loadDashboard = async function () {
+  await applyRole();
+  await _loadDashboard();
+  loadStaffPanel(); loadThemePanel(); loadDeadHours();
+};

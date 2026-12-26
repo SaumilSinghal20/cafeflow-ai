@@ -640,3 +640,50 @@ async function renderAccount() {
 }
 
 refreshCustomer();
+
+/* B4 festival theme pack: CSS vars + greeting + subtle canvas effect.
+   Reduced-motion safe; auto-reverts server-side after end date. */
+(async () => {
+  try {
+    const { theme } = await api("/api/theme");
+    if (!theme) return;
+    const dark = document.documentElement.dataset.theme === "dark";
+    const vars = dark && theme.vars_dark ? { ...theme.vars, ...theme.vars_dark } : theme.vars;
+    Object.entries(vars || {}).forEach(([k, v]) =>
+      document.documentElement.style.setProperty(k, v));
+    const g = $("#themeGreeting");
+    if (g) {
+      g.textContent = theme.greeting +
+        (theme.discount_percent
+          ? ` · ${theme.discount_percent}% off with code ${theme.coupon_code}` : "");
+      g.classList.remove("hidden");
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const canvas = $("#themeEffect");
+    if (!canvas || !theme.effect) return;
+    const ctx = canvas.getContext("2d");
+    const resize = () => { canvas.width = canvas.offsetWidth; canvas.height = canvas.offsetHeight; };
+    resize(); window.addEventListener("resize", resize);
+    const N = theme.effect === "rain" ? 90 : 55;
+    const parts = Array.from({ length: N }, () => ({
+      x: Math.random(), y: Math.random(),
+      r: 1 + Math.random() * 2.4, s: .0006 + Math.random() * .0016,
+      drift: (Math.random() - .5) * .0006,
+    }));
+    const colors = { snowfall: "rgba(255,255,255,.85)",
+                     petals: "rgba(243,198,198,.8)",
+                     rain: "rgba(190,215,230,.55)" };
+    (function tick() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = colors[theme.effect] || colors.petals;
+      parts.forEach((p) => {
+        p.y += p.s; p.x += p.drift;
+        if (p.y > 1) { p.y = -0.02; p.x = Math.random(); }
+        ctx.beginPath();
+        ctx.arc(p.x * canvas.width, p.y * canvas.height, p.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      requestAnimationFrame(tick);
+    })();
+  } catch { /* no theme: normal site */ }
+})();

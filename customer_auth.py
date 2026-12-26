@@ -13,6 +13,7 @@ import secrets
 from datetime import timedelta
 
 import core
+import messaging
 
 CODE_TTL_MINUTES = 5
 MAX_ATTEMPTS = 5
@@ -56,7 +57,7 @@ def _hash(salt, phone, code):
     return hashlib.sha256(f"{salt}|{phone}|{code}".encode()).hexdigest()
 
 
-def request_code(conn, phone):
+def request_code(conn, phone, messaging_settings=None):
     """Create + 'send' a code. Returns the plaintext code ONLY so the
     blueprint can include it as labelled demo_code when DEMO_MODE is on;
     production must never return it."""
@@ -76,14 +77,13 @@ def request_code(conn, phone):
          now.isoformat(timespec="seconds")))
     customer = conn.execute(
         "SELECT id FROM customers WHERE phone = ?", (phone,)).fetchone()
-    conn.execute(
-        """INSERT INTO message_log
-           (campaign_id, customer_id, channel, body, status, created_at)
-           VALUES (NULL, ?, 'whatsapp_mock', ?, 'mock_sent', ?)""",
-        (customer["id"] if customer else None,
-         f"[MOCK WhatsApp] Brew & Bean sign-in code: {code}. "
-         f"Valid {CODE_TTL_MINUTES} minutes. Never share it.",
-         now.isoformat(timespec="seconds")))
+    messaging.send_message(
+        conn, phone,
+        f"Brew & Bean sign-in code: {code}. "
+        f"Valid {CODE_TTL_MINUTES} minutes. Never share it.",
+        customer_id=customer["id"] if customer else None,
+        settings=messaging_settings,
+        template="cafeflow_otp", template_params=[code])
     conn.commit()
     return {"phone": phone, "code": code, "expires_in_minutes": CODE_TTL_MINUTES}
 

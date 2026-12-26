@@ -7,6 +7,7 @@ from datetime import date
 from flask import Blueprint, current_app, jsonify, request, send_from_directory
 
 import core
+import themes as theme_svc
 from ..auth import client_ip, rate_limited
 from ..db import get_db
 from ..errors import error, json_body
@@ -60,6 +61,12 @@ def cafe():
     return jsonify({"cafe": core.CAFE_INFO, "menu": core.MENU,
                     "offers": core.list_public_offers(get_db()),
                     "time_slots": core.TIME_SLOTS})
+
+
+@bp.get("/api/theme")
+def theme():
+    """Active festival theme pack (auto-reverts after end date, IST)."""
+    return jsonify({"theme": theme_svc.active_theme(get_db())})
 
 
 @bp.get("/api/offers")

@@ -1,7 +1,9 @@
-"""QR ordering APIs (customer-facing). Frontend page is Phase B3."""
+"""QR ordering APIs (customer-facing) + Razorpay payment endpoints (B4)."""
+import json
 from flask import Blueprint, current_app, jsonify, request
 
 import orders as svc
+import payments as payment_svc
 from ..auth import client_ip, rate_limited
 from ..db import get_db
 from ..errors import error, json_body
@@ -50,6 +52,18 @@ def open_session():
         return error(str(e), 400)
 
 
+@bp.get("/payment-config")
+def payment_config():
+    settings = payment_svc.settings_from_config(current_app.config)
+    enabled = payment_svc.is_enabled(settings)
+    return jsonify({
+        "razorpay_enabled": enabled,
+        "key_id": settings["key_id"] if enabled else None,
+        "mock_online_label": None if enabled else
+        "Demo payment — no real money. Configure Razorpay test keys to enable UPI/card.",
+    })
+
+
 @bp.post("/orders")
 def place_order():
     if rate_limited(f"order:{client_ip()}", 60, 3600):
@@ -62,6 +76,18 @@ def place_order():
             coupon_code=data.get("coupon_code"),
             gst_rate=current_app.config["GST_RATE"],
         )
+        if data.get("payment_method") == "razorpay":
+            settings = payment_svc.settings_from_config(current_app.config)
+            client = payment_svc.client_from_settings(settings)
+            if client is None:
+                return error(
+                    "Online payment is not configured. Please pay at the counter.",
+                    503)
+            try:
+                order["checkout"] = payment_svc.attach_razorpay_order(
+                    get_db(), order["id"], client)
+            except payment_svc.PaymentError as e:
+                return error(str(e), 502)
         return jsonify(order), 201 if created else 200
     except svc.OrderConflictError as e:
         return error(str(e), 409)
@@ -76,3 +102,46 @@ def order_status(order_id):
             get_db(), order_id, request.args.get("session_id")))
     except svc.OrderNotFoundError as e:
         return error(str(e), 404)
+
+
+@bp.post("/payments/razorpay/verify")
+def razorpay_verify():
+    data = json_body(request)
+    settings = payment_svc.settings_from_config(current_app.config)
+    if not payment_svc.is_enabled(settings):
+        return error("Online payment is not configured.", 503)
+    # Session must own the order (same guard as order status).
+    try:
+        svc.order_status(get_db(), data.get("order_id"), data.get("session_id"))
+    except svc.OrderNotFoundError as e:
+        return error(str(e), 404)
+    try:
+        order = payment_svc.confirm_checkout(
+            get_db(), data.get("order_id"), data.get("razorpay_order_id"),
+            data.get("razorpay_payment_id"), data.get("razorpay_signature"),
+            settings["key_secret"])
+    except payment_svc.PaymentError as e:
+        return error(str(e), 400)
+    return jsonify({"ok": True, "order_id": order["id"],
+                    "payment_status": order["payment_status"],
+                    "status": order["status"]})
+
+
+@bp.post("/payments/razorpay/webhook")
+def razorpay_webhook():
+    settings = payment_svc.settings_from_config(current_app.config)
+    raw = request.get_data(cache=True) or b""
+    signature = request.headers.get("X-Razorpay-Signature", "")
+    if not payment_svc.verify_webhook_signature(
+            raw, signature, settings["webhook_secret"]):
+        return error("Invalid webhook signature.", 400)
+    try:
+        payload = json.loads(raw.decode() or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return error("Invalid webhook payload.", 400)
+    event_id = (request.headers.get("x-razorpay-event-id")
+                or payload.get("id")
+                or f"{payload.get('event')}:"
+                   f"{((payload.get('payload') or {}).get('payment') or {}).get('entity', {}).get('id')}")
+    result = payment_svc.handle_webhook(get_db(), payload, str(event_id))
+    return jsonify({"ok": True, **result})

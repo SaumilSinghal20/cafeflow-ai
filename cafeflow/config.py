@@ -37,3 +37,25 @@ class Config:
     RATE_AUTH_IP_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_IP", "10"))
     RATE_AUTH_PHONE_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_PHONE", "5"))
     RATE_AUTH_VERIFY_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_VERIFY", "30"))
+    # Staff roles (B4): demo users seeded with documented demo passwords,
+    # each env-overridable. Real cafe: change in /admin + DEMO_MODE=0.
+    STAFF_DEMO_USERS = [
+        (os.environ.get("CAFEFLOW_OWNER_USER", "owner"),
+         os.environ.get("CAFEFLOW_OWNER_PASSWORD", "cafeflow-demo"), "owner"),
+        (os.environ.get("CAFEFLOW_MANAGER_USER", "manager"),
+         os.environ.get("CAFEFLOW_MANAGER_PASSWORD", "manager-demo"), "manager"),
+        (os.environ.get("CAFEFLOW_KITCHEN_USER", "kitchen"),
+         os.environ.get("CAFEFLOW_KITCHEN_PASSWORD", "kitchen-demo"), "kitchen"),
+        (os.environ.get("CAFEFLOW_CASHIER_USER", "cashier"),
+         os.environ.get("CAFEFLOW_CASHIER_PASSWORD", "cashier-demo"), "cashier"),
+    ]
+    # Razorpay (B4): env-gated, test-mode keys only via Render env.
+    # Absent keys -> labelled mock payment flow, demo works with zero env.
+    RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+    RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+    RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+    RAZORPAY_TRANSPORT = None  # injectable in tests only
+    # WhatsApp Cloud API (B4): env-gated; absent -> mock message log.
+    WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+    WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+    WHATSAPP_API_VERSION = os.environ.get("WHATSAPP_API_VERSION", "v21.0")

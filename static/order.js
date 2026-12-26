@@ -11,6 +11,7 @@ let gstRate = 0.05;
 const cart = new Map();        // menu_item_id -> {qty, notes}
 let couponCode = "";
 let paymentMethod = "online_mock";
+let razorpayEnabled = false;   // B4: true only when server has Razorpay keys
 let idempotencyKey = null;     // one per checkout attempt; reset after success
 let currentOrder = null;
 let statusTimer = null;
@@ -236,6 +237,9 @@ $("#placeOrderBtn").addEventListener("click", async () => {
     });
     idempotencyKey = null;
     cart.clear(); couponCode = "";
+    if (currentOrder.checkout) {
+      await openRazorpayCheckout(currentOrder.checkout);
+    }
     showStatus();
   } catch (e) {
     msgEl.textContent = e.message;
@@ -340,4 +344,59 @@ initTable();
     $("#sessionHint").textContent =
       `Signed in as ${customer.name} — just pick your table and order.`;
   } catch { /* guest at the table: name + phone as usual */ }
+})();
+
+/* B4 Razorpay: checkout.js loaded only when server reports keys configured.
+   Signature is verified server-side; webhook is the backstop. */
+function loadCheckoutScript() {
+  return new Promise((resolve, reject) => {
+    if (window.Razorpay) return resolve();
+    const sc = document.createElement("script");
+    sc.src = "https://checkout.razorpay.com/v1/checkout.js";
+    sc.onload = resolve; sc.onerror = reject;
+    document.head.appendChild(sc);
+  });
+}
+async function openRazorpayCheckout(checkout) {
+  await loadCheckoutScript();
+  return new Promise((resolve) => {
+    const rzp = new Razorpay({
+      key: checkout.key_id,
+      amount: checkout.amount_paise,
+      currency: checkout.currency,
+      order_id: checkout.razorpay_order_id,
+      name: checkout.name,
+      description: checkout.description,
+      handler: async (resp) => {
+        try {
+          await post("/api/order/payments/razorpay/verify", {
+            order_id: checkout.order_id,
+            session_id: session.session_id,
+            razorpay_order_id: resp.razorpay_order_id,
+            razorpay_payment_id: resp.razorpay_payment_id,
+            razorpay_signature: resp.razorpay_signature,
+          });
+        } catch (e) { /* webhook will reconcile; status polling shows truth */ }
+        resolve();
+      },
+      modal: { ondismiss: resolve },
+    });
+    rzp.open();
+  });
+}
+(async () => {
+  try {
+    const cfg = await api("/api/order/payment-config");
+    razorpayEnabled = !!cfg.razorpay_enabled;
+    const onlineBtn = document.querySelector('[data-pay="online_mock"]');
+    if (onlineBtn && razorpayEnabled) {
+      onlineBtn.dataset.pay = "razorpay";
+      onlineBtn.querySelector("small").textContent =
+        "UPI / card via Razorpay. Order fires to the kitchen after payment.";
+      paymentMethod = "razorpay";
+    } else if (onlineBtn && cfg.mock_online_label) {
+      onlineBtn.querySelector("small").textContent =
+        cfg.mock_online_label + " Order fires straight to the kitchen.";
+    }
+  } catch { /* mock label in HTML already honest */ }
 })();

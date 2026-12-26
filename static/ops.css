@@ -170,3 +170,6 @@ html[data-theme="dark"] .btn.danger-ghost{color:#f0a08e;border-color:#f0a08e}
   .status-step{min-width:0;font-size:.72rem}
 }
 html[data-theme="dark"] .pay-badge.paid{background:#2c5f47;color:#fdf8ec}
+#staffForm{display:grid;grid-template-columns:1fr 1fr 180px auto;gap:.6rem;align-items:end}
+#staffForm input,#staffForm select{width:100%;box-sizing:border-box}
+@media (max-width:720px){#staffForm{grid-template-columns:1fr 1fr}}

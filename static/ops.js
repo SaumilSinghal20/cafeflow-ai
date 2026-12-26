@@ -2,6 +2,8 @@
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const PX = (id, w = 800) =>
+  `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=${w}`;
 const rupees = (paise) => "₹" + (paise / 100).toLocaleString("en-IN",
   { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
 
@@ -44,8 +46,8 @@ function initThemeToggle() {
   sync();
 }
 
-/* Staff pages: if the API says 401, show the owner login card instead of
-   the board. Demo reuses the owner session for kitchen/counter (B4 = roles). */
+/* Staff pages (B4 roles): 401/403 shows the staff login card. Kitchen
+   role opens /kitchen, cashier opens /counter, manager/owner open both. */
 function staffGate(onReady) {
   const board = $("#board"), login = $("#loginWrap");
   async function tryLoad() {
@@ -55,7 +57,11 @@ function staffGate(onReady) {
       board.classList.remove("hidden");
       return true;
     } catch (e) {
-      if (e.status === 401) {
+      if (e.status === 401 || e.status === 403) {
+        if (e.status === 403) {
+          const m = $("#loginMsg");
+          if (m) { m.textContent = e.message + " Log in with the right staff role."; m.className = "form-msg err"; }
+        }
         board.classList.add("hidden");
         login.classList.remove("hidden");
         return false;
@@ -68,7 +74,7 @@ function staffGate(onReady) {
     const f = new FormData(ev.target);
     const msgEl = $("#loginMsg");
     try {
-      await post("/api/owner/login",
+      await post("/api/staff/login",
         { username: f.get("username"), password: f.get("password") });
       msgEl.textContent = "";
       await tryLoad();

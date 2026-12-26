@@ -8,6 +8,7 @@ production (CAFEFLOW_DEMO_MODE=0) never returns it.
 from flask import Blueprint, current_app, jsonify, request, session
 
 import customer_auth as svc
+import messaging
 from ..auth import client_ip, rate_limited
 from ..db import get_db
 from ..errors import error, json_body
@@ -33,7 +34,8 @@ def request_code():
             rate_limited(f"auth-phone:{phone}", current_app.config["RATE_AUTH_PHONE_PER_HOUR"], 3600):
         return error("Too many code requests. Try again in a while.", 429)
     try:
-        r = svc.request_code(get_db(), phone)
+        r = svc.request_code(get_db(), phone,
+                             messaging_settings=messaging.settings_from_config(current_app.config))
     except svc.AuthError as e:
         return error(str(e), 400)
     out = {"ok": True, "phone": r["phone"],

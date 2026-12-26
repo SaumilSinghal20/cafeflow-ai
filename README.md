@@ -8,10 +8,11 @@ invents one).
 
 > **Honest status:** This is a personal project / demo for a fictional cafe
 > ("Brew & Bean", Agra). All 10,000 customers are **synthetic seeded data**.
-> WhatsApp sending is **mocked** (log rows only). There is no real client,
-> no real customers, no revenue, and no live messaging yet.
+> WhatsApp sending is **mocked** (log rows only) unless WhatsApp Cloud env
+> vars are set. Payments are mock unless Razorpay test keys are set in env.
+> There is no real client, no real customers, and no revenue yet.
 
-## Run it (Flask backend, Phase B1/B2/B3)
+## Run it (Flask backend, Phases B1–B4)
 
 Live demo: https://cafeflow-ai.onrender.com (Render free tier; cold start
 ~50s after idle, synthetic DB reseeds on restart).
@@ -27,13 +28,15 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Backend architecture, DB-layer decision, API map, anti-prank reservation
 defence and roadmap: see `FLASK_BACKEND.md`.
 
-Owner demo login: **owner / cafeflow-demo** (local demo only; override with
-`CAFEFLOW_OWNER_USER` / `CAFEFLOW_OWNER_PASSWORD` env vars).
+Demo staff logins (fictional cafe; env-overridable, change in /admin):
+**owner / cafeflow-demo** (everything), **manager / manager-demo**
+(operations), **kitchen / kitchen-demo** (KDS only),
+**cashier / cashier-demo** (counter only).
 
 Run tests:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v   # 60 tests
+.venv/bin/python -m unittest discover -s tests -v   # 76 tests
 ```
 
 ## Stack (chosen for reliability + zero cost)
@@ -77,8 +80,31 @@ Run tests:
   cash-at-counter (staff accept), waiting-time estimate range
 - Kitchen queue + state machine (placed→accepted→preparing→ready→served→
   closed, invalid transitions rejected), counter cash marking, owner
-  orders summary. Real Razorpay, staff roles and WhatsApp not built yet;
-  online payment is a labelled mock.
+  orders summary.
+
+**Staff roles + payments + themes + dead-hours (B4)**
+- `staff_users` with werkzeug-hashed passwords and role matrix enforced
+  server-side (401 unauthenticated/customer, 403 wrong role): owner =
+  everything; manager = operations (no campaigns/theme/staff/refunds);
+  kitchen = KDS only; cashier = counter only. Owner manages staff in
+  /admin (create/deactivate/reset password)
+- Razorpay integration code-complete and **env-gated**: with
+  `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` (test mode) set, /order uses
+  checkout.js, signatures verified server-side, webhook
+  (`RAZORPAY_WEBHOOK_SECRET`) deduped by event id, owner-only refunds,
+  distinct payment states (created/authorized/captured/failed/refunded).
+  Without keys the labelled mock flow is unchanged. No keys in repo
+- Festival theme packs by owner prompt (Christmas/Diwali/New Year/
+  Valentine's/Holi/Monsoon): preview -> owner coupon code -> activate with
+  dates -> public site applies CSS vars + greeting + subtle canvas effect
+  (reduced-motion safe) -> auto-reverts after end date (IST)
+- Dead-Hours Filler v1: weekday/hour occupancy from reservations + orders,
+  quiet-slot proposal, consent-only past-customer segment, owner approves
+  with own coupon code -> offer + campaign + mock WhatsApp log
+- WhatsApp provider abstraction (`messaging.py`): MockProvider log by
+  default; WhatsApp Cloud API skeleton only when `WHATSAPP_TOKEN` +
+  `WHATSAPP_PHONE_NUMBER_ID` are set. OTP, reservation holds and campaigns
+  all route through it
 
 **Customer auth (phone code sign-in)**
 - Sign in with phone + 6-digit code (mock WhatsApp log in demo; code shown
@@ -132,7 +158,7 @@ static/ (index.html, styles.css, app.js)  --fetch JSON-->  cafeflow/ (Flask fact
                                                               |
                                                         SQLite (data/cafeflow.db)
 seed.py -- deterministic synthetic data (random seed 42) --> SQLite
-tests/ -- 42 tests (22 core unit + 20 Flask API/order/anti-prank)
+tests/ -- 76 tests (core + Flask API + B4 roles/payments/themes/dead-hours)
 ```
 
 Key design decisions:
@@ -150,13 +176,14 @@ Key design decisions:
 ## Honest limitations (demo)
 
 - Synthetic data only; visit history is simulated, not from a real POS.
-- WhatsApp/email sending is mocked — no messages leave the machine.
+- WhatsApp sending is mocked unless Cloud API env vars are set; email not built.
 - The "AI" is a local rule-based parser, not an LLM; it handles the documented
   intents, not arbitrary questions.
 - Banner background is a single demo asset, not per-prompt image generation.
-- Single demo owner login (signed-cookie session); staff roles not built yet.
+- Demo staff passwords are documented above — change them (and set
+  `CAFEFLOW_DEMO_MODE=0`) before any real cafe use.
 - No POS/billing integration or multi-cafe tenancy yet; payments are mock
-  (online_mock/cash), QR ordering + kitchen frontend pages not built yet.
+  unless Razorpay test keys are configured in env.
 
 ## Production roadmap
 
@@ -185,7 +212,7 @@ Key design decisions:
 > Implemented a prompt-to-banner offer generator: parses discount/category/
 > duration from an owner prompt and renders downloadable 16:9 and square
 > banners with exact text/coupon overlay; published offers auto-expire.
-> 42 automated tests cover reservation conflicts, coupon rules, redemption
+> 76 automated tests cover reservation conflicts, coupon rules, redemption
 > eligibility, segmentation, prompt queries, order totals/GST, idempotency,
 > kitchen state machine and anti-prank reservation limits.
 

@@ -317,12 +317,16 @@ G1, B1–B3 + secret token), `table_sessions`, `orders`, `order_items`
   phone, consent toggle. Cafe timezone Asia/Kolkata everywhere
   (`core.today()/cafe_now()`) — Render runs UTC, which previously let a
   past IST date book at 3 AM IST. 60 tests pass.
-- **B4 Staff roles + real payments** — `staff_users` with hashed passwords,
-  role decorator, Razorpay test mode + webhook signature verification,
-  cashier screen, receipts, audit log.
+- **B4 ✅ Staff roles + payments + themes + dead-hours** — `staff_users`
+  (werkzeug hashes, owner/manager/kitchen/cashier role matrix, 401/403
+  tested), Razorpay env-gated checkout + HMAC verify + deduped webhook +
+  owner refunds (mock unchanged without keys), festival theme packs by
+  owner prompt (preview -> owner coupon -> activate -> auto-revert IST),
+  Dead-Hours Filler v1 (occupancy grid, consent segment, owner-approved
+  campaign), WhatsApp provider abstraction (mock default, Cloud API
+  env-gated). 76 tests pass.
 - **B5 Production hardening** — Postgres, backups, rate-limit Redis,
-  WhatsApp API, theme-pack engine, deposit policy (FLOW_DIAGRAMS §20),
-  dead-hours filler, monitoring.
+  deposit policy (FLOW_DIAGRAMS §20), monitoring, audit log.
 
 ---
 
@@ -354,8 +358,8 @@ idempotency keys, state machines, why raw SQL now / ORM later, why a
 modular monolith beats microservices at cafe scale, SQLite WAL + busy
 timeout, CSRF + SameSite for JSON APIs.
 
-Honest limits to state if asked: demo auth (single owner, documented demo
-password), mock payments/WhatsApp, SQLite reseeds on Render free tier,
+Honest limits to state if asked: documented demo staff passwords,
+mock payments/WhatsApp unless env keys are set, SQLite reseeds on Render free tier,
 rule-based "AI" parser, synthetic data. Never claim a real client/revenue.
 
 ---

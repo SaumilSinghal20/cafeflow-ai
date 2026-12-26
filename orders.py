@@ -422,8 +422,9 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
         d["idempotent_replay"] = True
         return d, False
 
-    if payment_method not in ("online_mock", "cash_counter"):
-        raise OrderError("payment_method must be 'online_mock' or 'cash_counter'.")
+    if payment_method not in ("online_mock", "cash_counter", "razorpay"):
+        raise OrderError(
+            "payment_method must be 'online_mock', 'cash_counter' or 'razorpay'.")
     session = conn.execute(
         "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
         (session_id,),
@@ -467,6 +468,7 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
     estimate = estimate_wait_minutes(conn, own_longest)
 
     paid = payment_method == "online_mock"
+    # razorpay: placed + payment_status 'created' until capture fires kitchen
     status = "accepted" if paid else "placed"
     now = _now()
     try:
@@ -488,7 +490,9 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
                 placed_at, accepted_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (session["id"], session["customer_id"], session["table_id"], status,
-             "paid" if paid else "pending", payment_method, subtotal, discount,
+             "paid" if paid else ("created" if payment_method == "razorpay"
+                                   else "pending"),
+             payment_method, subtotal, discount,
              gst, total, offer["coupon_code"] if offer else None,
              idempotency_key, estimate, now, now if paid else None),
         )
@@ -504,7 +508,9 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
             """INSERT INTO payments
                (order_id, method, amount_paise, status, gateway_txn_id, created_at, paid_at)
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (order_id, payment_method, total, "paid" if paid else "pending",
+            (order_id, payment_method, total,
+             "paid" if paid else ("created" if payment_method == "razorpay"
+                                   else "pending"),
              f"mock_{secrets.token_hex(8)}" if paid else None, now, now if paid else None),
         )
         if offer:
@@ -523,6 +529,8 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
     d.update(_wait_range(estimate))
     d["message"] = ("Payment successful (mock). Your order is with the kitchen."
                     if paid else
+                    "Complete payment to send your order to the kitchen."
+                    if payment_method == "razorpay" else
                     "Order placed. Please pay at the counter; staff will confirm shortly.")
     return d, True
 
@@ -556,7 +564,9 @@ def kitchen_queue(conn):
     out = []
     for r in rows:
         d = _order_dict(conn, r)
-        d["payment_badge"] = "PAID" if r["payment_status"] == "paid" else "CASH PENDING"
+        d["payment_badge"] = ("PAID" if r["payment_status"] in ("paid", "captured")
+                              else "PAYMENT PENDING" if r["payment_status"] in ("created", "authorized", "failed")
+                              else "CASH PENDING")
         d["needs_accept"] = r["status"] == "placed"
         out.append(d)
     return {"orders": out, "count": len(out)}
@@ -573,7 +583,7 @@ def transition_order(conn, order_id, action):
         raise OrderConflictError(
             f"Cannot {action} an order that is '{order['status']}' "
             f"(must be '{expected_from}').")
-    if action == "close" and order["payment_status"] != "paid":
+    if action == "close" and order["payment_status"] not in ("paid", "captured"):
         raise OrderConflictError(
             "Cannot close: payment is still pending. Mark cash received first.")
     now = _now()
@@ -604,12 +614,12 @@ def mark_cash_paid(conn, order_id, marked_by="counter"):
     order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     if not order:
         raise OrderNotFoundError("Order not found.")
-    if order["payment_status"] == "paid":
+    if order["payment_status"] in ("paid", "captured"):
         raise OrderConflictError("This order is already paid.")
     now = _now()
     conn.execute(
         """UPDATE payments SET status = 'paid', method = 'cash', marked_by = ?,
-           paid_at = ? WHERE order_id = ? AND status = 'pending'""",
+           paid_at = ? WHERE order_id = ? AND status IN ('pending','created','failed')""",
         (marked_by, now, order_id),
     )
     conn.execute(
@@ -630,7 +640,7 @@ def owner_orders_summary(conn):
     ).fetchall()
     paid = conn.execute(
         """SELECT COALESCE(SUM(total_paise),0) AS s FROM orders
-           WHERE date(placed_at) = ? AND payment_status = 'paid'
+           WHERE date(placed_at) = ? AND payment_status IN ('paid','captured')
              AND status != 'cancelled'""", (today,),
     ).fetchone()["s"]
     pending = conn.execute(
@@ -649,7 +659,7 @@ def owner_orders_summary(conn):
         "pending_cash_paise": pending,
         "pending_cash_rupees": pending / 100,
         "recent_orders": [_order_dict(conn, r) for r in recent],
-        "note": "Mock payments only — no real money moved.",
+        "note": "Paid = mock/cash captured; Razorpay captured counts when configured.",
     }
 
 

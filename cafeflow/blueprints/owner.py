@@ -1,46 +1,63 @@
-"""Owner dashboard APIs (session-authenticated)."""
-from flask import Blueprint, jsonify, request, session
+"""Owner/manager dashboard APIs (B4 role matrix).
+
+owner   = everything
+manager = operations (metrics, reservations, feedback, orders, tables,
+          suspicious/no-show, dead-hours proposal, ask) — NOT campaigns,
+          banners, theme, staff management, refunds, inactive/messages
+kitchen/cashier never reach this blueprint (403).
+"""
+from flask import Blueprint, current_app, jsonify, request
 
 import core
+import dead_hours
+import messaging
 import orders as order_svc
-from ..auth import check_owner_credentials, client_ip, owner_required, rate_limited
+import payments as payment_svc
+import staff as staff_svc
+import themes as theme_svc
+from ..auth import (client_ip, current_staff, login_staff, logout_staff,
+                    owner_required, rate_limited, role_required)
 from ..db import get_db
 from ..errors import error, json_body
 
 bp = Blueprint("owner", __name__, url_prefix="/api/owner")
+OPS = role_required("owner", "manager")
 
 
 @bp.post("/login")
 def login():
+    """Back-compat alias for /api/staff/login (any staff role)."""
     if rate_limited(f"login:{client_ip()}", 20, 3600):
         return error("Too many login attempts. Try again later.", 429)
     data = json_body(request)
-    if check_owner_credentials(data.get("username"), data.get("password")):
-        session["owner"] = True
-        return jsonify({"ok": True})
-    return error("Invalid demo credentials.", 401)
+    user = staff_svc.authenticate(
+        get_db(), data.get("username"), data.get("password"))
+    if not user:
+        return error("Invalid username or password.", 401)
+    login_staff(user)
+    return jsonify({"ok": True, "staff": user})
 
 
 @bp.post("/logout")
 def logout():
-    session.clear()
+    logout_staff()
     return jsonify({"ok": True})
 
 
 @bp.get("/metrics")
-@owner_required
+@OPS
 def metrics():
     return jsonify(core.owner_metrics(get_db()))
 
 
 @bp.get("/reservations")
-@owner_required
+@OPS
 def reservations():
     return jsonify({"reservations": core.recent_reservations(get_db(), 50)})
 
 
 @bp.get("/feedback")
-@owner_required
+@OPS
 def feedback():
     return jsonify({"feedback": core.recent_feedback(get_db(), 50)})
 
@@ -58,12 +75,15 @@ def inactive():
 def messages():
     rows = get_db().execute(
         "SELECT * FROM message_log ORDER BY id DESC LIMIT 50").fetchall()
+    cloud = bool(current_app.config.get("WHATSAPP_TOKEN"))
     return jsonify({"messages": [dict(r) for r in rows],
-                    "note": "Mock WhatsApp log — nothing was really sent."})
+                    "note": ("WhatsApp Cloud API configured."
+                             if cloud else
+                             "Mock WhatsApp log — nothing was really sent.")})
 
 
 @bp.post("/ask")
-@owner_required
+@OPS
 def ask():
     try:
         return jsonify(core.answer_owner_query(get_db(), json_body(request).get("query")))
@@ -101,33 +121,32 @@ def campaigns():
             get_db(), data.get("name") or "We miss you",
             data.get("inactive_days", 45), data.get("coupon_code"),
             data.get("discount_percent", 20), data.get("valid_days", 14),
-            data.get("max_recipients", 500))), 201
+            data.get("max_recipients", 500),
+            messaging_settings=messaging.settings_from_config(current_app.config))), 201
     except ValueError as e:
         return error(str(e), 400)
 
 
-# ------------------------------------------------------------- B2 additions
 @bp.get("/orders")
-@owner_required
+@OPS
 def orders_summary():
     return jsonify(order_svc.owner_orders_summary(get_db()))
 
 
 @bp.get("/tables")
-@owner_required
+@OPS
 def tables():
     return jsonify({"tables": order_svc.list_tables(get_db(), include_tokens=True)})
 
 
-# ------------------------------------------------- anti-prank owner tools
 @bp.get("/reservations/suspicious")
-@owner_required
+@OPS
 def suspicious():
     return jsonify(core.suspicious_reservation_sources(get_db()))
 
 
 @bp.post("/reservations/<int:reservation_id>/no-show")
-@owner_required
+@OPS
 def no_show(reservation_id):
     try:
         return jsonify(core.mark_no_show(get_db(), reservation_id))
@@ -136,11 +155,131 @@ def no_show(reservation_id):
 
 
 @bp.post("/reservations/cancel-source")
-@owner_required
+@OPS
 def cancel_source():
     data = json_body(request)
     try:
         return jsonify(core.cancel_reservations_from_source(
             get_db(), phone=data.get("phone"), source_ip=data.get("source_ip")))
     except ValueError as e:
+        return error(str(e), 400)
+
+
+# ------------------------------------------------------------- B4 additions
+@bp.get("/staff")
+@owner_required
+def staff_list():
+    return jsonify(staff_svc.list_staff(get_db()))
+
+
+@bp.post("/staff")
+@owner_required
+def staff_create():
+    data = json_body(request)
+    try:
+        user = staff_svc.create_staff(
+            get_db(), data.get("username"), data.get("password"),
+            data.get("role"))
+        return jsonify({"staff": user}), 201
+    except staff_svc.StaffError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/staff/<int:staff_id>/deactivate")
+@owner_required
+def staff_deactivate(staff_id):
+    try:
+        return jsonify({"staff": staff_svc.set_active(
+            get_db(), staff_id, False,
+            acting_staff_id=(current_staff() or {}).get("id"))})
+    except staff_svc.StaffError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/staff/<int:staff_id>/activate")
+@owner_required
+def staff_activate(staff_id):
+    try:
+        return jsonify({"staff": staff_svc.set_active(get_db(), staff_id, True)})
+    except staff_svc.StaffError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/staff/<int:staff_id>/reset-password")
+@owner_required
+def staff_reset_password(staff_id):
+    try:
+        return jsonify({"staff": staff_svc.reset_password(
+            get_db(), staff_id, json_body(request).get("password"))})
+    except staff_svc.StaffError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/theme/preview")
+@owner_required
+def theme_preview():
+    try:
+        return jsonify(theme_svc.parse_theme_prompt(
+            json_body(request).get("prompt")))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/theme/activate")
+@owner_required
+def theme_activate():
+    data = json_body(request)
+    try:
+        return jsonify(theme_svc.activate_theme(
+            get_db(), data.get("prompt"), data.get("coupon_code"),
+            created_by=(current_staff() or {}).get("username", "owner"))), 201
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/theme/deactivate")
+@owner_required
+def theme_deactivate():
+    return jsonify(theme_svc.deactivate_theme(get_db()))
+
+
+@bp.get("/theme")
+@OPS
+def theme_current():
+    return jsonify({"theme": theme_svc.active_theme(get_db()),
+                    "packs": sorted(theme_svc.PACKS)})
+
+
+@bp.get("/dead-hours")
+@OPS
+def dead_hours_proposal():
+    return jsonify(dead_hours.proposal(get_db()))
+
+
+@bp.post("/dead-hours/approve")
+@owner_required
+def dead_hours_approve():
+    data = json_body(request)
+    try:
+        return jsonify(dead_hours.approve(
+            get_db(), data.get("coupon_code"),
+            discount_percent=data.get("discount_percent", 20),
+            category=data.get("category", "all coffees"),
+            valid_days=data.get("valid_days", 7),
+            max_recipients=data.get("max_recipients", 500),
+            messaging_settings=messaging.settings_from_config(current_app.config),
+            weekday_name=data.get("weekday_name"),
+            time_label=data.get("time"))), 201
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/orders/<int:order_id>/refund")
+@owner_required
+def refund(order_id):
+    settings = payment_svc.settings_from_config(current_app.config)
+    client = payment_svc.client_from_settings(settings)
+    try:
+        return jsonify(payment_svc.refund_order(get_db(), order_id, client))
+    except payment_svc.PaymentError as e:
         return error(str(e), 400)

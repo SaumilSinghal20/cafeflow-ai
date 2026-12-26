@@ -12,7 +12,10 @@ from flask import Flask, jsonify, request
 import core
 import customer_auth
 import orders as order_svc
+import payments as payment_svc
 import seed as seed_mod
+import staff as staff_svc
+import themes as theme_svc
 from .config import Config
 from .db import close_db
 
@@ -28,9 +31,10 @@ def create_app(config_overrides=None):
 
     _ensure_database(app)
 
-    from .blueprints import customer, kitchen, orders, owner, public
+    from .blueprints import customer, kitchen, orders, owner, public, staff
     app.register_blueprint(public.bp)
     app.register_blueprint(customer.bp)
+    app.register_blueprint(staff.bp)
     app.register_blueprint(owner.bp)
     app.register_blueprint(orders.bp)
     app.register_blueprint(kitchen.bp)
@@ -75,5 +79,8 @@ def _ensure_database(app):
         core.init_db(conn)               # additive migrations (anti-prank cols)
         order_svc.ensure_order_schema(conn)
         customer_auth.ensure_auth_schema(conn)
+        staff_svc.ensure_staff_schema(conn, app.config.get("STAFF_DEMO_USERS"))
+        theme_svc.ensure_theme_schema(conn)
+        payment_svc.ensure_payment_schema(conn)
     finally:
         conn.close()

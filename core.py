@@ -12,6 +12,8 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import messaging
+
 CAFE_TZ = ZoneInfo("Asia/Kolkata")  # cafe local time; server may run UTC (Render Oregon)
 
 SLOT_CAPACITY_COVERS = 40      # max guests per time slot
@@ -326,17 +328,13 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
          code, _now(), hold_expires, confirm_code, source_ip),
     )
     if hold_minutes:
-        # Demo: mock WhatsApp log (production: real WhatsApp/SMS OTP, and the
-        # code is NOT returned in the API response there).
-        conn.execute(
-            """INSERT INTO message_log
-               (campaign_id, customer_id, channel, body, status, created_at)
-               VALUES (NULL, ?, 'whatsapp_mock', ?, 'mock_sent', ?)""",
-            (customer_id,
-             f"[MOCK WhatsApp] Brew & Bean: your table hold code is {confirm_code}. "
-             f"Confirm within {hold_minutes} minutes or the hold expires.",
-             _now()),
-        )
+        # Routed through messaging provider (mock log in demo; WhatsApp
+        # Cloud when env-configured, code never returned there).
+        messaging.send_message(
+            conn, phone,
+            f"Brew & Bean: your table hold code is {confirm_code}. "
+            f"Confirm within {hold_minutes} minutes or the hold expires.",
+            customer_id=customer_id)
     conn.commit()
     result = {"id": cur.lastrowid, "confirmation_code": code, "date": res_date,
               "time": res_time, "party_size": party_size, "status": status}
@@ -606,7 +604,8 @@ def inactive_customers(conn, days, limit=100, offset=0):
 
 
 def create_inactive_campaign(conn, name, inactive_days, coupon_code,
-                             discount_percent, valid_days=14, max_recipients=500):
+                             discount_percent, valid_days=14, max_recipients=500,
+                             messaging_settings=None):
     """Segment inactive customers and 'send' a mock WhatsApp campaign.
     The coupon code must be created by the owner."""
     code = _require_owner_coupon(coupon_code)
@@ -634,14 +633,13 @@ def create_inactive_campaign(conn, name, inactive_days, coupon_code,
             "INSERT OR IGNORE INTO campaign_recipients (campaign_id, customer_id) VALUES (?, ?)",
             (campaign_id, c["id"]),
         )
-        body = (f"[MOCK WhatsApp] Hi {c['name'].split()[0]}, we miss you at Brew & Bean! "
-                f"Use code {code} for {discount_percent}% off, valid till {ends.isoformat()}. "
-                f"Reply STOP to opt out.")
-        conn.execute(
-            """INSERT INTO message_log (campaign_id, customer_id, channel, body, status, created_at)
-               VALUES (?, ?, 'whatsapp_mock', ?, 'mock_sent', ?)""",
-            (campaign_id, c["id"], body, _now()),
-        )
+        messaging.send_message(
+            conn, c["phone"],
+            f"Hi {c['name'].split()[0]}, we miss you at Brew & Bean! "
+            f"Use code {code} for {discount_percent}% off, valid till {ends.isoformat()}. "
+            f"Reply STOP to opt out.",
+            customer_id=c["id"], campaign_id=campaign_id,
+            settings=messaging_settings)
     conn.commit()
     return {"campaign_id": campaign_id, "offer_id": offer_id, "coupon_code": code,
             "segment_total": segment["total"],
