@@ -114,6 +114,9 @@ def verify_code(conn, phone, code, name=None):
         "SELECT * FROM customers WHERE phone = ?", (phone,)).fetchone()
     display_name = (name or "").strip() or (existing["name"] if existing else "Guest")
     customer_id = core.upsert_customer(conn, display_name, phone)
+    if existing is None:
+        # First verified registration: one-time welcome coupon (once/phone).
+        core.issue_welcome_coupon(conn, customer_id, phone)
     if name and existing and existing["name"] != display_name:
         conn.execute("UPDATE customers SET name = ? WHERE id = ?",
                      (display_name, customer_id))
@@ -142,6 +145,7 @@ def customer_profile(conn, customer_id):
         "consent_marketing": bool(c["consent_marketing"]),
         "usual_item": usual,
         "returning": (c["visit_count"] or 0) > 0,
+        "welcome_coupon": core.welcome_coupon_for(conn, c["phone"]),
     }
 
 
@@ -163,14 +167,8 @@ def cancel_my_reservation(conn, customer_id, phone, reservation_id):
         raise AuthError("Reservation not found.")
     if row["status"] not in ("confirmed", "hold"):
         raise AuthError(f"This reservation is already {row['status']}.")
-    token_status, refund_due = core.cancel_reservation_policy(conn, row)
-    conn.execute("""UPDATE reservations SET status='cancelled',
-                    token_status=? WHERE id=?""", (token_status, reservation_id))
-    conn.commit()
-    return {"id": reservation_id, "status": "cancelled",
-            "token_status": token_status,
-            "token_amount_paise": row["token_amount_paise"],
-            "refund_due": refund_due}
+    import checkout as checkout_svc
+    return checkout_svc.cancel_with_preorder(conn, reservation_id)
 
 
 def my_orders(conn, customer_id, phone):

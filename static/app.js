@@ -203,6 +203,7 @@ function selectTable(id, scrollToReserve) {
     $("#reserve").scrollIntoView({ behavior: "smooth" });
   });
   updateAvailabilityHead();
+  try { updatePreorderSummary(); } catch { /* pre-order state not booted yet */ }
   if (window._availDate) loadAvailability(window._availDate);
   if (scrollToReserve) $("#reserve").scrollIntoView({ behavior: "smooth" });
 }
@@ -331,14 +332,14 @@ async function loadCafe() {
   document.querySelector('#reserveForm input[name="party_size"]')
     .addEventListener("input", updatePolicyNote);
 }
-function loadRazorpayCheckout(created, onPaid) {
+function loadRazorpayCheckout(created, onPaid, description) {
   return new Promise((resolve, reject) => {
     const open = () => {
       const rz = new Razorpay({ key: created.key_id, amount: created.amount_paise,
         currency: "INR", order_id: created.razorpay_order_id, name: "Brew & Bean",
-        description: "Reservation token (adjusted in bill)",
+        description: description || "Table-only booking token (adjusted in bill)",
         handler: async (resp) => { try { await onPaid(resp); resolve(); } catch(e){ reject(e); } },
-        modal: { ondismiss: () => reject(new Error("Payment cancelled — table still held for a few minutes.")) } });
+        modal: { ondismiss: () => reject(new Error("Payment cancelled — your seat is still held for the rest of the 10 minutes; after that it is released.")) } });
       rz.open();
     };
     if (window.Razorpay) return open();
@@ -348,20 +349,247 @@ function loadRazorpayCheckout(created, onPaid) {
     document.head.appendChild(sc);
   });
 }
-function updatePolicyNote() {
+function updatePolicyNote(syncSummary = true) {
   const note = $("#reservePolicyNote"); if (!note) return;
   const dateInput = document.querySelector('#reserveForm input[name="date"]');
   const party = Number(document.querySelector('#reserveForm input[name="party_size"]')?.value || 2);
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const pol = window._bookingPolicy || { token_small_paise: 30000, token_large_paise: 50000 };
-  if (!dateInput.value || dateInput.value <= today) {
-    note.textContent = "Free booking for today — no token needed.";
+  /* Table + food: no token at all, on any date — the food payment itself
+     confirms the seat. The token exists only for future table-only bookings. */
+  let hasFood = false;
+  try { hasFood = !!$("#addFoodToggle")?.checked && preorderLines().length > 0; } catch { /* pre-order state not ready yet */ }
+  const holdCopy = "Your seat is held for 10 minutes while you order and pay; if the hold expires, the seat is released.";
+  if (hasFood) {
+    note.textContent = `No table charge — your food payment confirms the seat. Food payment is non-refundable. ${holdCopy}`;
+  } else if (!dateInput.value || dateInput.value <= today) {
+    note.textContent = `Free booking for today — no token needed. ${holdCopy}`;
   } else {
     const amt = (party <= 4 ? pol.token_small_paise : pol.token_large_paise) / 100;
-    note.textContent = `₹${amt} token, adjusted in your bill. Free cancellation up to 2 hours before.`;
+    note.textContent = `₹${amt} token for this future table-only booking, adjusted in your bill. ` +
+      `Token refund on cancellation at least 2 hours before — that refund applies to the token only. ${holdCopy}`;
+  }
+  if (syncSummary) updatePreorderSummary();
+}
+
+/* --------------------------------- pre-order (table + food, no token) */
+const money = (paise) => "₹" + (Number(paise || 0) / 100).toLocaleString("en-IN",
+  { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 });
+/* Food payment is non-refundable always — pre-order and QR alike, including
+   on cancellation. Only a table-only token can be refunded (cancel ≥2h),
+   and that refund applies to the token only. */
+const FOOD_REFUND_COPY = "Food payment is non-refundable. Cancelling the booking does not refund the food payment.";
+const TOKEN_REFUND_COPY = "Token refund on cancellation at least 2 hours before — that refund applies to the token only.";
+const NO_TABLE_CHARGE_COPY = "No table charge — your food payment confirms the seat.";
+function hasFoodPayment(r) {
+  if (!r) return false;
+  if (r._hasFood) return true; // set locally when this checkout included food
+  const food = r.food || (r.preorder && r.preorder.food) || null;
+  if (food && (food.subtotal_paise || food.total_paise)) return true;
+  const items = (r.preorder && r.preorder.items) || r.preorder_items || [];
+  return items.length > 0;
+}
+function refundCopyFor(r) {
+  const parts = [];
+  if (hasFoodPayment(r)) parts.push(FOOD_REFUND_COPY);
+  if (r && r.token_amount_paise) parts.push(TOKEN_REFUND_COPY);
+  return parts.join(" ");
+}
+let preorderMenu = null;        // [{id,name,price_paise,category}]
+let preorderGstRate = 0.05;
+let preorderMenuLoading = false;
+const preorderCart = new Map(); // menu_item_id -> qty
+let appliedCoupon = "";         // exactly one coupon, ever
+
+function safeCustomer() {
+  try { return currentCustomer; } catch { return null; } // TDZ before auth boot
+}
+function welcomeCoupon() {
+  const c = safeCustomer();
+  return (c && c.welcome_coupon) || null;
+}
+function welcomeUsable(w) {
+  return !!w && !!w.code && !/used|redeem|expired|revoked/i.test(String(w.status || ""));
+}
+function welcomeTerms(w) {
+  return `${w.percent}% off${w.cap_paise ? ` up to ${money(w.cap_paise)}` : ""}`;
+}
+function copyCode(code) {
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(code)
+      .then(() => toast(`Code ${code} copied`))
+      .catch(() => toast(`Your code is ${code}`));
+  } else toast(`Your code is ${code}`);
+}
+
+/* Offers-band note + pre-order hint, refreshed whenever sign-in state changes. */
+function updateWelcomeHints() {
+  const c = safeCustomer();
+  const w = welcomeCoupon();
+  const note = $("#welcomeOffersNote");
+  if (note) {
+    if (!c) { note.classList.add("hidden"); note.textContent = ""; }
+    else {
+      note.classList.remove("hidden");
+      note.innerHTML = welcomeUsable(w)
+        ? `Signed in as ${esc(c.name)} — your welcome coupon <strong>${esc(w.code)}</strong> (${esc(welcomeTerms(w))}) is waiting in your account. One coupon per order.`
+        : `Signed in as ${esc(c.name)} — owner coupon codes above apply at checkout, one per order.`;
+    }
+  }
+  const hint = $("#preorderWelcomeHint");
+  if (hint) {
+    hint.innerHTML = welcomeUsable(w)
+      ? `Your welcome coupon <strong>${esc(w.code)}</strong> (${esc(welcomeTerms(w))}) can be used here. <button type="button" class="link-btn" id="useWelcomeCoupon">Use it</button>`
+      : (c ? "" : "Sign in and your welcome coupon, if you have one, will show here.");
+    const btn = $("#useWelcomeCoupon");
+    if (btn) btn.addEventListener("click", () => {
+      $("#preorderCoupon").value = w.code;
+      applyPreorderCoupon();
+    });
   }
 }
+
+async function loadPreorderMenu() {
+  if (preorderMenu || preorderMenuLoading) return;
+  preorderMenuLoading = true;
+  try {
+    const data = await api("/api/order/menu");
+    preorderMenu = data.items || [];
+    preorderGstRate = data.gst_rate ?? 0.05;
+    renderPreorderMenu();
+  } catch (e) {
+    $("#preorderMenu").innerHTML =
+      `<div class="retry-box"><span>${esc(e.message)}</span>
+       <button class="btn small" type="button" id="preorderRetry">Retry</button></div>`;
+    $("#preorderRetry").addEventListener("click", loadPreorderMenu);
+  } finally {
+    preorderMenuLoading = false;
+    updatePreorderSummary();
+  }
+}
+function renderPreorderMenu() {
+  const cats = [...new Set(preorderMenu.map((m) => m.category || "Menu"))];
+  $("#preorderMenu").innerHTML = cats.map((cat) => `
+    <p class="preorder-cat">${esc(cat)}</p>
+    ${preorderMenu.filter((m) => (m.category || "Menu") === cat).map((m) => `
+      <div class="preorder-row">
+        <span class="preorder-name">${esc(m.name)}<small>${money(m.price_paise)}</small></span>
+        <span class="qty-stepper">
+          <button type="button" data-pre-dec="${m.id}" aria-label="Remove one ${esc(m.name)}">−</button>
+          <span data-pre-qty="${m.id}">${preorderCart.get(m.id) || 0}</span>
+          <button type="button" data-pre-inc="${m.id}" aria-label="Add one ${esc(m.name)}">+</button>
+        </span>
+      </div>`).join("")}`).join("");
+  const setQty = (id, qty) => {
+    qty = Math.max(0, Math.min(20, qty));
+    if (qty) preorderCart.set(id, qty); else preorderCart.delete(id);
+    const el = document.querySelector(`[data-pre-qty="${id}"]`);
+    if (el) el.textContent = qty;
+    updatePreorderSummary();
+  };
+  document.querySelectorAll("[data-pre-inc]").forEach((b) =>
+    b.addEventListener("click", () =>
+      setQty(+b.dataset.preInc, (preorderCart.get(+b.dataset.preInc) || 0) + 1)));
+  document.querySelectorAll("[data-pre-dec]").forEach((b) =>
+    b.addEventListener("click", () =>
+      setQty(+b.dataset.preDec, (preorderCart.get(+b.dataset.preDec) || 0) - 1)));
+}
+function preorderLines() {
+  if (!preorderMenu) return [];
+  return [...preorderCart.entries()]
+    .map(([id, qty]) => ({ item: preorderMenu.find((m) => m.id === id), qty }))
+    .filter((l) => l.item && l.qty > 0);
+}
+/* Discount we can price locally: the welcome coupon (terms known) or a live
+   offer that carries its percent. Anything else is priced by the server at
+   checkout and shown exactly before payment. */
+function knownDiscountPaise(subtotal) {
+  if (!appliedCoupon || !subtotal) return null;
+  const w = welcomeCoupon();
+  if (welcomeUsable(w) && w.code.toUpperCase() === appliedCoupon) {
+    const raw = Math.round(subtotal * Number(w.percent || 0) / 100);
+    return w.cap_paise ? Math.min(raw, w.cap_paise) : raw;
+  }
+  const offer = (window._offers || []).find((o) =>
+    String(o.coupon_code || "").toUpperCase() === appliedCoupon && o.discount_percent);
+  if (offer) {
+    const raw = Math.round(subtotal * Number(offer.discount_percent) / 100);
+    return offer.max_discount_paise ? Math.min(raw, offer.max_discount_paise) : raw;
+  }
+  return null;
+}
+/* Token only for a future table-only booking. With food there is no table
+   charge at all — the food payment confirms the seat. */
+function bookingTokenPaise(date, party, hasFood) {
+  if (hasFood) return 0;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  if (!date || date <= today) return 0;
+  const pol = window._bookingPolicy || { token_small_paise: 30000, token_large_paise: 50000 };
+  return party <= 4 ? pol.token_small_paise : pol.token_large_paise;
+}
+function updatePreorderSummary() {
+  const box = $("#preorderSummary");
+  const submitBtn = $("#reserveSubmit");
+  if (!box || !submitBtn) return;
+  const date = document.querySelector('#reserveForm input[name="date"]')?.value;
+  const party = Number(document.querySelector('#reserveForm input[name="party_size"]')?.value || 2);
+  const addFood = $("#addFoodToggle")?.checked;
+  const lines = addFood ? preorderLines() : [];
+  const subtotal = lines.reduce((s, l) => s + l.item.price_paise * l.qty, 0);
+  const hasFood = subtotal > 0;
+  const token = bookingTokenPaise(date, party, hasFood);
+  const discount = knownDiscountPaise(subtotal);
+  const gst = subtotal ? Math.round((subtotal - (discount || 0)) * preorderGstRate) : 0;
+  /* Table + food payable = food subtotal − one coupon + GST. No token.
+     Table-only future payable = the token. The server's amount_payable
+     is the final truth shown again before payment. */
+  const payable = hasFood ? subtotal - (discount || 0) + gst : token;
+  const needsCheckout = token > 0 || subtotal > 0;
+  const unknownCoupon = !!appliedCoupon && subtotal > 0 && discount === null;
+
+  const rows = [];
+  if (token) rows.push(`<div class="summary-row"><span>Booking token <small>(future table-only booking, adjusted in your bill)</small></span><span>${money(token)}</span></div>`);
+  if (subtotal) {
+    rows.push(`<div class="summary-row"><span>Food (${lines.reduce((s, l) => s + l.qty, 0)} item${lines.length > 1 ? "s" : ""})</span><span>${money(subtotal)}</span></div>`);
+    if (appliedCoupon) rows.push(discount !== null
+      ? `<div class="summary-row"><span>Coupon ${esc(appliedCoupon)}</span><span>−${money(discount)}</span></div>`
+      : `<div class="summary-row"><span>Coupon ${esc(appliedCoupon)}</span><span class="muted">priced at checkout</span></div>`);
+    rows.push(`<div class="summary-row"><span>GST (${Math.round(preorderGstRate * 100)}%)</span><span>${money(gst)}</span></div>`);
+    rows.push(`<div class="summary-row"><span>${NO_TABLE_CHARGE_COPY}</span><span>${money(0)}</span></div>`);
+  }
+  box.innerHTML = rows.length
+    ? rows.join("") +
+      `<div class="summary-row total"><span>Payable now</span><span>${money(payable)}${unknownCoupon ? " *" : ""}</span></div>` +
+      (unknownCoupon ? `<p class="form-note">* Before your coupon discount — the exact total is shown before you pay.</p>` : "")
+    : `<p class="muted">Add an item and the total appears here — food, one coupon and GST, with no table charge. Your food payment confirms the seat.</p>`;
+  updatePolicyNote(false);
+
+  if (!submitBtn.disabled) {
+    submitBtn.textContent = !needsCheckout ? "Confirm reservation"
+      : unknownCoupon ? "Continue to checkout"
+      : `Continue to pay ${money(payable)}`;
+  }
+}
+function applyPreorderCoupon() {
+  const input = $("#preorderCoupon");
+  const code = input.value.trim().toUpperCase();
+  const m = $("#preorderCouponMsg");
+  if (!code) {
+    if (appliedCoupon) { appliedCoupon = ""; msg(m, "Coupon removed.", true); }
+    else msg(m, "Enter a coupon code first.", false);
+  } else if (appliedCoupon && appliedCoupon !== code) {
+    const old = appliedCoupon;
+    appliedCoupon = code;
+    msg(m, `Only one coupon per booking — ${code} replaced ${old}.`, true);
+  } else {
+    appliedCoupon = code;
+    msg(m, `Coupon ${code} applied — checked when you continue to payment.`, true);
+  }
+  input.value = appliedCoupon;
+  updatePreorderSummary();
+}
 function renderOffers(offers) {
+  window._offers = offers || [];
   $("#offersGrid").innerHTML = offers.length ? offers.map((o) =>
     `<div class="offer-row"><h3>${esc(o.title)}</h3>
      <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
@@ -457,8 +685,8 @@ function startHoldCountdown(r, onExpire) {
   const deadline = holdDeadline(r);
   const tick = () => {
     const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-    const text = "Held for " + Math.floor(left / 60) + ":" +
-      String(left % 60).padStart(2, "0");
+    const text = "Seat held for " + Math.floor(left / 60) + ":" +
+      String(left % 60).padStart(2, "0") + " — expiry releases the seat";
     document.querySelectorAll("[data-hold-countdown]").forEach((el) => {
       el.textContent = text;
     });
@@ -468,27 +696,42 @@ function startHoldCountdown(r, onExpire) {
   tick();
   return () => clearInterval(timer);
 }
+function foodBreakdownHtml(food) {
+  if (!food) return "";
+  const rows = [];
+  if (food.subtotal_paise) rows.push(`<div class="summary-row"><span>Food</span><span>${money(food.subtotal_paise)}</span></div>`);
+  if (food.discount_paise) rows.push(`<div class="summary-row"><span>Coupon ${esc(food.coupon_code || "")}</span><span>−${money(food.discount_paise)}</span></div>`);
+  if (food.gst_paise) rows.push(`<div class="summary-row"><span>GST</span><span>${money(food.gst_paise)}</span></div>`);
+  if (rows.length) rows.push(`<div class="summary-row"><span>${NO_TABLE_CHARGE_COPY}</span><span>${money(0)}</span></div>`);
+  return rows.length ? `<div class="preorder-summary">${rows.join("")}</div>` : "";
+}
 function showPendingCard(r, seatPreference) {
   const card = $("#confirmationCard"); if (!card) return;
+  /* Server amount_payable is the truth for what is charged now. */
+  const payable = r.amount_payable_paise ?? r.token_amount_paise;
+  const refundCopy = refundCopyFor(r);
   card.innerHTML = `
-    <p class="eyebrow">Table held</p>
+    <p class="eyebrow">Seat held for 10 minutes</p>
     <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
     <div class="confirmation-facts">
       <div class="fact-full"><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
       <div><span>Time</span><strong>${esc(r.time)}</strong></div>
       <div><span>Guests</span><strong>${esc(r.party_size)}</strong></div>
       <div><span>Hold reference</span><strong>${esc(r.confirmation_code)}</strong></div>
-      <div><span>Token</span><strong>₹${r.token_amount_paise/100} pending</strong></div>
+      ${r.token_amount_paise ? `<div><span>Booking token (table-only)</span><strong>${money(r.token_amount_paise)}</strong></div>` : ""}
+      ${payable != null ? `<div><span>Payable now</span><strong>${money(payable)}</strong></div>` : ""}
     </div>
-    <p class="not-confirmed">Not confirmed yet. Pay within the time shown to keep your table.</p>`;
+    ${foodBreakdownHtml(r.food)}
+    ${refundCopy ? `<p class="refund-copy">${esc(refundCopy)}</p>` : ""}
+    <p class="not-confirmed">Not confirmed yet. Your seat is held for 10 minutes while you pay — if the hold expires, the seat is released.</p>`;
   card.classList.remove("hidden");
 }
 function showExpiredCard(r) {
   const card = $("#confirmationCard"); if (!card) return;
   card.innerHTML = `
     <p class="eyebrow">Hold expired</p>
-    <h3>Table released</h3>
-    <p class="muted">The token was not paid in time, so ${esc(r.confirmation_code)} was released. No charge was made.</p>
+    <h3>Seat released</h3>
+    <p class="muted">Your 10-minute hold expired before payment was completed, so the seat for ${esc(r.confirmation_code)} was released. No charge was made.</p>
     <button class="btn small" type="button" id="bookAgainBtn">Book again</button>`;
   card.classList.remove("hidden");
   $("#bookAgainBtn").addEventListener("click", () => {
@@ -497,10 +740,28 @@ function showExpiredCard(r) {
   });
 }
 
+function preorderSummaryHtml(r) {
+  const pre = r.preorder || r.preorder_order || r.food_order || r.order || null;
+  const items = (pre && pre.items) || r.preorder_items || [];
+  const food = r.food || (pre && pre.food) || null;
+  if (!items.length && !food) return "";
+  const itemRows = items.map((i) =>
+    `<div class="summary-row"><span>${i.qty} × ${esc(i.name || i.item || "")}</span>${
+      i.price_paise != null ? `<span>${money(i.price_paise * i.qty)}</span>` : ""}</div>`).join("");
+  const foodTotal = food?.total_paise ?? pre?.total_paise;
+  return `<div class="preorder-confirmed">
+    <p class="preorder-head">Pre-order — fired when you check in</p>
+    ${itemRows}
+    ${foodBreakdownHtml(food)}
+    ${foodTotal != null ? `<div class="summary-row total"><span>Food total paid</span><span>${money(foodTotal)}</span></div>` : ""}
+  </div>`;
+}
 function showConfirmation(r, seatPreference) {
   const card = $("#confirmationCard"); if (!card) return;
   const token = r.token_amount_paise
-    ? `<div><span>Token</span><strong>₹${r.token_amount_paise/100} paid</strong></div>` : "";
+    ? `<div><span>Token (table-only)</span><strong>${money(r.token_amount_paise)} paid</strong></div>` : "";
+  const paid = r.amount_paid_paise ?? r.amount_payable_paise;
+  const refundCopy = refundCopyFor(r);
   card.innerHTML = `
     <p class="eyebrow">Table reserved</p>
     <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
@@ -510,12 +771,15 @@ function showConfirmation(r, seatPreference) {
       <div><span>Guests</span><strong>${esc(r.party_size)}</strong></div>
       <div><span>Booking reference</span><strong>${esc(r.confirmation_code)}</strong></div>
       ${token}
+      ${paid ? `<div><span>Paid online</span><strong>${money(paid)}</strong></div>` : ""}
     </div>
+    ${preorderSummaryHtml(r)}
     ${r.checkin_pin ? `<div class="checkin-pin">
       <span>Check-in PIN — show this at the counter</span>
       <strong>${esc(r.checkin_pin)}</strong>
-      <small>Staff verify this PIN when you arrive, then your ₹${r.token_amount_paise/100} token is deducted from the bill. Keep it private — anyone with the PIN can claim the table. It works only once.</small>
+      <small>Staff verify this PIN when you arrive${r.token_amount_paise ? `, then your ${money(r.token_amount_paise)} token is adjusted in the bill` : hasFoodPayment(r) ? " — your food payment has confirmed the seat, with no table charge" : ""}. Keep it private — anyone with the PIN can claim the table. It works only once.</small>
     </div>` : `<p class="muted">Show the reference at the door. We will keep your corner.</p>`}
+    ${refundCopy ? `<p class="refund-copy">${esc(refundCopy)}</p>` : ""}
     <div class="confirmation-actions">
       <button class="btn ghost small" type="button" id="cancelBookingBtn">Cancel booking</button>
       <button class="btn small" type="button" id="bookAnotherBtn">Book another</button>
@@ -529,15 +793,22 @@ function showConfirmation(r, seatPreference) {
   $("#cancelBookingBtn").addEventListener("click", (ev) => {
     const btn = ev.currentTarget;
     if (btn.dataset.armed !== "1") {
-      btn.dataset.armed = "1"; btn.textContent = "Tap again to confirm cancel";
+      btn.dataset.armed = "1";
+      btn.textContent = hasFoodPayment(r)
+        ? "Tap again to cancel — food payment is non-refundable"
+        : "Tap again to confirm cancel";
       setTimeout(() => { btn.dataset.armed = ""; btn.textContent = "Cancel booking"; }, 4000);
       return;
     }
     btn.disabled = true; btn.textContent = "Cancelling…";
     post(`/api/auth/customer/reservations/${r.id}/cancel`).then(() => {
+      const cancelCopy = [
+        hasFoodPayment(r) ? "Food payment is non-refundable, so the food payment is not refunded." : "",
+        r.token_amount_paise ? TOKEN_REFUND_COPY : "",
+      ].filter(Boolean).join(" ") || "No charge was made for this booking.";
       card.innerHTML = `<p class="eyebrow">Booking cancelled</p>
         <h3>${esc(r.confirmation_code)} cancelled</h3>
-        <p class="muted">${r.token_amount_paise ? "Token refund follows the cancellation policy." : "No charge — same-day booking was free."}</p>
+        <p class="muted">${esc(cancelCopy)}</p>
         <button class="btn small" type="button" id="bookAnotherBtn2">Book another</button>`;
       $("#bookAnotherBtn2").addEventListener("click", () => {
         card.classList.add("hidden");
@@ -555,6 +826,35 @@ function showConfirmation(r, seatPreference) {
 
 /* ------------------------------------------------------------ forms */
 const reserveFormRenderedAt = Date.now();
+$("#addFoodToggle").addEventListener("change", (e) => {
+  $("#preorderPanel").classList.toggle("hidden", !e.target.checked);
+  if (e.target.checked) { updateWelcomeHints(); loadPreorderMenu(); }
+  updatePreorderSummary();
+});
+$("#preorderCouponApply").addEventListener("click", applyPreorderCoupon);
+$("#preorderCoupon").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); applyPreorderCoupon(); }
+});
+document.querySelector('#reserveForm input[name="party_size"]')
+  .addEventListener("input", updatePreorderSummary);
+
+/* Merge a pay response (reservation fields, possibly nested, plus the
+   pre-order summary) over the hold + form values for the confirmation card. */
+function normalizeConfirmed(resp, hold, f) {
+  const base = (resp && resp.reservation) || resp || {};
+  return { ...f, ...hold, ...base,
+    id: base.id ?? base.reservation_id ?? hold.reservation_id ?? hold.id,
+    date: base.date || f.date, time: base.time || f.time,
+    party_size: base.party_size ?? f.party_size,
+    confirmation_code: base.confirmation_code || hold.confirmation_code,
+    token_amount_paise: base.token_amount_paise ?? hold.token_amount_paise,
+    _hasFood: !!(hold._hasFood || base._hasFood),
+    food: base.food || hold.food,
+    preorder: resp.preorder || resp.preorder_order || base.preorder || base.preorder_order || hold.preorder,
+    amount_payable_paise: hold.amount_payable_paise,
+    amount_paid_paise: resp.amount_paid_paise ?? base.amount_paid_paise
+      ?? hold.amount_payable_paise };
+}
 $("#reserveForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
@@ -567,23 +867,59 @@ $("#reserveForm").addEventListener("submit", async (e) => {
     openAccount("reserve");
     return;
   }
+  const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const addFood = $("#addFoodToggle").checked;
+  const lines = addFood ? preorderLines() : [];
+  if (addFood && !lines.length) {
+    /* Ticked "add food" but picked nothing: never fall through to a
+       table-only token charge the guest did not ask for. */
+    msg($("#reserveMsg"), "Add at least one item to pre-order, or untick “Add food”.", false);
+    return;
+  }
+  const submitBtn0 = $("#reserveSubmit");
+  submitBtn0.disabled = true; submitBtn0.textContent = "Holding your seat…";
   try {
-    let r = await post("/api/reservations", f);
-    const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    if (f.date > todayIst && !r.token_required && r.status === "confirmed") {
-      msg($("#reserveMsg"), "Something went wrong: future-date bookings need a token. Please retry.", false);
+    /* Seat first: the seat is held for 10 minutes while the guest pays;
+       expiry releases it. Table + food (any date): food subtotal − one
+       coupon + GST, no table token — the food payment confirms the seat.
+       Future table-only: token checkout. Same-day table-only: free flow.
+       Server amount_payable is the final truth before payment. */
+    const viaCheckout = lines.length > 0 || f.date > todayIst;
+    let r;
+    if (viaCheckout) {
+      const hold = await post("/api/checkout/reservation", {
+        name: f.name, phone: f.phone, date: f.date, time: f.time,
+        party_size: f.party_size, table_code: f.table_code,
+        items: lines.map((l) => ({ menu_item_id: l.item.id, qty: l.qty })),
+        coupon_code: lines.length && appliedCoupon ? appliedCoupon : undefined,
+        idempotency_key: crypto.randomUUID ? crypto.randomUUID()
+          : "res-" + Date.now() + "-" + Math.random().toString(16).slice(2),
+        form_started_at: f.form_started_at,
+      });
+      r = { ...f, ...hold, id: hold.reservation_id, _hasFood: lines.length > 0 };
+    } else {
+      r = await post("/api/reservations", f);
+    }
+    if (!viaCheckout && f.date > todayIst && !r.token_required && r.status === "confirmed") {
+      msg($("#reserveMsg"), "Something went wrong: future table-only bookings need a token. Please retry.", false);
+      submitBtn0.disabled = false; updatePreorderSummary();
       return;
     }
-    if (r.token_required) {
-      const amt = r.token_amount_paise / 100;
+    if ((r.token_required || r.payment_required)
+        && (r.amount_payable_paise ?? r.token_amount_paise) > 0) {
+      const payable = r.amount_payable_paise ?? r.token_amount_paise;
+      const payLabel = `Pay ${money(payable)}${r.mock_payment === false ? "" : " (demo payment)"}`;
+      const payPath = r.checkout_id
+        ? `/api/checkout/${r.checkout_id}/pay`
+        : `/api/reservations/${r.id}/pay-token`;
       msg($("#reserveMsg"), "", true);
       document.querySelector(".token-step")?.remove();
       const step = document.createElement("div");
       step.className = "token-step";
-      step.innerHTML = '<p class="hold-countdown" data-hold-countdown role="timer">Held for 10:00</p>';
+      step.innerHTML = '<p class="hold-countdown" data-hold-countdown role="timer">Seat held for 10:00 — expiry releases the seat</p>';
       const payBtn = document.createElement("button");
       payBtn.type = "button"; payBtn.className = "btn"; payBtn.id = "payTokenBtn";
-      payBtn.textContent = `Pay ₹${amt} token (demo payment)`;
+      payBtn.textContent = payLabel;
       step.appendChild(payBtn);
       const submitBtn = $("#reserveForm button[type=submit]");
       submitBtn.disabled = true; submitBtn.style.display = "none";
@@ -592,7 +928,7 @@ $("#reserveForm").addEventListener("submit", async (e) => {
       $("#confirmationCard").scrollIntoView({ behavior: "smooth", block: "start" });
       const restoreSubmit = () => {
         submitBtn.disabled = false; submitBtn.style.display = "";
-        submitBtn.textContent = "Confirm reservation";
+        updatePreorderSummary();
       };
       const outcome = await new Promise((resolve) => {
         const stopCountdown = startHoldCountdown(r, () => {
@@ -604,13 +940,13 @@ $("#reserveForm").addEventListener("submit", async (e) => {
         payBtn.addEventListener("click", async () => {
           payBtn.disabled = true; payBtn.textContent = "Paying…";
           try {
-            const created = await post(`/api/reservations/${r.id}/pay-token`, { action: "create_order" });
+            const created = await post(payPath, { action: "create_order" });
             if (created.mock) {
-              r = await post(`/api/reservations/${r.id}/pay-token`, { method: "mock" });
+              r = normalizeConfirmed(await post(payPath, { method: "mock" }), r, f);
             } else {
               await loadRazorpayCheckout(created, async (resp) => {
-                r = await post(`/api/reservations/${r.id}/pay-token`, resp);
-              });
+                r = normalizeConfirmed(await post(payPath, resp), r, f);
+              }, lines.length ? "Pre-order food at Brew & Bean — no table charge, food payment confirms the seat" : undefined);
             }
             stopCountdown(); step.remove(); restoreSubmit();
             resolve("paid");
@@ -620,15 +956,32 @@ $("#reserveForm").addEventListener("submit", async (e) => {
               showExpiredCard(r); loadAvailability(f.date); resolve("expired"); return;
             }
             msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
-            payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
+            payBtn.textContent = payLabel; }
         });
       });
       if (outcome === "expired") return;
+    } else if (viaCheckout) {
+      r = normalizeConfirmed(r, r, f);
     }
     msg($("#reserveMsg"), "", true);
+    submitBtn0.disabled = false;
     showConfirmation(r, seatPreference);
     loadAvailability(f.date, { clearSelection: true, bookedTime: r.time });
-  } catch (err) { msg($("#reserveMsg"), err.message, false); }
+    if (viaCheckout) {
+      /* Clear the pre-order so a second booking starts clean; the welcome
+         coupon may now be used, so refresh the account state. */
+      preorderCart.clear(); appliedCoupon = "";
+      $("#preorderCoupon").value = "";
+      $("#addFoodToggle").checked = false;
+      $("#preorderPanel").classList.add("hidden");
+      if (preorderMenu) renderPreorderMenu();
+      refreshCustomer();
+    }
+    updatePreorderSummary();
+  } catch (err) {
+    submitBtn0.disabled = false; updatePreorderSummary();
+    msg($("#reserveMsg"), err.message, false);
+  }
 });
 $("#feedbackForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -815,6 +1168,8 @@ function syncAuthUi() {
       form.elements.phone.value = currentCustomer.phone;
     }
   }
+  updateWelcomeHints();
+  updatePreorderSummary();
 }
 
 async function refreshCustomer() {
@@ -882,12 +1237,35 @@ function renderVerify(r) {
 }
 
 async function renderAccount() {
+  /* Fresh profile so the welcome coupon status is current. */
+  try {
+    const fresh = (await api("/api/auth/customer/me")).customer;
+    if (fresh) { currentCustomer = fresh; syncAuthUi(); }
+  } catch { /* keep the profile we have */ }
   const c = currentCustomer;
+  if (!c) { renderSignIn(); return; }
+  const w = c.welcome_coupon;
+  const welcomeHtml = w && w.code ? `
+    <div class="account-sec welcome-coupon">
+      <h3>Your welcome coupon</h3>
+      <div class="welcome-code-row">
+        <span class="welcome-code">${esc(w.code)}</span>
+        ${welcomeUsable(w) ? `<button type="button" class="btn ghost small" id="copyWelcome">Copy</button>` : ""}
+      </div>
+      <p class="muted">${esc(welcomeTerms(w))} on one order — ${
+        welcomeUsable(w) ? "ready to use at reservation checkout or table ordering."
+        : /expired/i.test(String(w.status || "")) ? "this one has expired."
+        : "already used. Thank you for coming in."}</p>
+      ${welcomeUsable(w) ? `<button type="button" class="btn small" id="useWelcomeInReserve">Use it with a reservation</button>` : ""}
+    </div>` : "";
   $("#accountTitle").textContent = `Hi, ${c.name.split(" ")[0]}`;
   $("#accountBody").innerHTML = `
     <p class="muted">${esc(c.phone)} · ${c.visit_count} visits${c.usual_item
       ? ` · usual: <strong>${esc(c.usual_item)}</strong>` : ""}</p>
-    <div class="account-sec"><h3>My reservations</h3><div id="myRes"><p class="muted">Loading…</p></div></div>
+    ${welcomeHtml}
+    <div class="account-sec"><h3>My reservations</h3>
+      <p class="muted small">Food payment is non-refundable, including on cancellation. A token refund (cancel at least 2 hours before) applies to the token only — tokens are for future table-only bookings.</p>
+      <div id="myRes"><p class="muted">Loading…</p></div></div>
     <div class="account-sec"><h3>My table orders</h3><div id="myOrders"><p class="muted">Loading…</p></div></div>
     <div class="account-sec">
       <label style="display:flex;gap:.6rem;align-items:flex-start;font-weight:500">
@@ -897,6 +1275,17 @@ async function renderAccount() {
       </label>
       <button class="btn ghost wide" type="button" id="logoutBtn">Sign out</button>
     </div>`;
+  const copyWelcome = $("#copyWelcome");
+  if (copyWelcome) copyWelcome.addEventListener("click", () => copyCode(w.code));
+  const useWelcome = $("#useWelcomeInReserve");
+  if (useWelcome) useWelcome.addEventListener("click", () => {
+    $("#accountDrawer").classList.add("hidden");
+    const toggle = $("#addFoodToggle");
+    if (!toggle.checked) { toggle.checked = true; toggle.dispatchEvent(new Event("change")); }
+    $("#preorderCoupon").value = w.code;
+    applyPreorderCoupon();
+    $("#reserve").scrollIntoView({ behavior: "smooth" });
+  });
   $("#consentToggle").addEventListener("change", async (e) => {
     const r = await post("/api/auth/customer/consent", { consent: e.target.checked });
     currentCustomer = r.customer;
@@ -920,8 +1309,13 @@ async function renderAccount() {
       : '<p class="muted">No reservations yet. <a href="#reserve" id="acctReserve">Book your corner</a>.</p>';
     document.querySelectorAll("[data-cancel-res]").forEach((b) =>
       b.addEventListener("click", async () => {
+        if (b.dataset.armed !== "1") {
+          b.dataset.armed = "1"; b.textContent = "Tap again to cancel";
+          setTimeout(() => { b.dataset.armed = ""; b.textContent = "Cancel"; }, 4000);
+          return;
+        }
         await post(`/api/auth/customer/reservations/${b.dataset.cancelRes}/cancel`);
-        toast("Reservation cancelled");
+        toast("Reservation cancelled — food payment is non-refundable");
         renderAccount();
       }));
     const link = $("#acctReserve");

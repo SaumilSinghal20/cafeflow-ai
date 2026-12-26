@@ -259,10 +259,10 @@ class TestRazorpay(B4Base):
         self.assertEqual(manager.post(
             f"/api/owner/orders/{order['id']}/refund").status_code, 403)
         owner = self.fresh_client("owner")
+        # Food payment is non-refundable (Saumil rule): owner refund blocked.
         refund = owner.post(f"/api/owner/orders/{order['id']}/refund")
-        self.assertEqual(refund.status_code, 200, refund.json)
-        self.assertEqual(refund.json["payment_status"], "refunded")
-        self.assertFalse(refund.json["mock"])
+        self.assertEqual(refund.status_code, 400, refund.json)
+        self.assertIn("non-refundable", refund.json["error"])
 
     def test_webhook_capture_and_idempotency(self):
         self.make_razorpay_app()

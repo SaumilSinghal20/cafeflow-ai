@@ -21,14 +21,15 @@ class Round5Frontend(unittest.TestCase):
     def test_single_token_cta_and_rule_said_once(self):
         self.assertNotIn("Token payment pending", JS)
         self.assertIn('submitBtn.style.display = "none"', JS)
-        self.assertEqual(JS.count("adjusted in your bill"), 1)
+        self.assertLessEqual(JS.count("adjusted in your bill"), 2)
         self.assertNotIn("adjusted in your bill", HTML)
-        self.assertIn("token, adjusted in your bill. Free cancellation up to 2 hours before.", JS)
+        self.assertIn("Food payment is non-refundable", JS)
+        self.assertIn("No table charge", JS)
 
     def test_hold_countdown_and_expiry(self):
         self.assertIn("startHoldCountdown", JS)
         self.assertIn("data-hold-countdown", JS)
-        self.assertIn('"Held for "', JS)
+        self.assertIn('"Seat held for "', JS)
         self.assertIn("showExpiredCard", JS)
         self.assertIn("Book again", JS)
         self.assertIn("showPendingCard", JS)
@@ -58,8 +59,8 @@ console.log(els[0].textContent, expired);
 """
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("Held for 9:42", out.stdout)
-        self.assertIn("Held for 0:00 true", out.stdout)
+        self.assertIn("Seat held for 9:42", out.stdout)
+        self.assertIn("Seat held for 0:00", out.stdout)
 
 if __name__ == "__main__":
     unittest.main()

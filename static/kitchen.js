@@ -43,9 +43,13 @@ async function loadBoard() {
     api("/api/kitchen/service-requests"),
   ]);
   renderService(service.requests);
+  renderUpcoming(queue.upcoming_preorders || []);
   renderQueue(queue.orders);
+  const upcoming = (queue.upcoming_preorders || []).length;
   $("#queueMeta").textContent =
-    `${queue.count} open order${queue.count === 1 ? "" : "s"} · updates every 4 seconds`;
+    `${queue.count} open order${queue.count === 1 ? "" : "s"}` +
+    (upcoming ? ` · ${upcoming} pre-order${upcoming === 1 ? "" : "s"} upcoming` : "") +
+    ` · updates every 4 seconds`;
 }
 
 function renderService(requests) {
@@ -57,6 +61,63 @@ function renderService(requests) {
     b.addEventListener("click", async () => {
       await post(`/api/kitchen/service-requests/${b.dataset.resolve}/resolve`);
       loadBoard().catch(() => {});
+    }));
+}
+
+/* Scheduled pre-orders (food paid at reservation checkout; no table charge,
+   food payment confirms the seat and is non-refundable). Fire sends one into
+   the live queue via the same action endpoint as the other KDS buttons. */
+function scheduledLabel(raw) {
+  if (!raw) return "Time not set";
+  const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(raw) ? raw : raw + "+05:30");
+  if (isNaN(d)) return raw;
+  return d.toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short",
+    hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+}
+function renderUpcoming(preorders) {
+  const box = $("#upcomingPreorders");
+  if (!box) return;
+  if (!preorders.length) {
+    box.innerHTML = `<p class="muted" style="grid-column:1/-1">No upcoming pre-orders.</p>`;
+    return;
+  }
+  box.innerHTML = preorders.map((o) => {
+    const id = o.id ?? o.order_id ?? o.reservation_id;
+    return `
+    <article class="kds-card preorder-card">
+      <div class="kds-top">
+        <div>
+          <p class="kds-table">${esc(o.table_label || o.table_code || "—")}</p>
+          <span class="pay-badge paid">PRE-ORDER · FOOD PAID</span>
+        </div>
+        <div class="kds-meta">
+          <p class="age">${esc(scheduledLabel(o.scheduled_for))}</p>
+          ${o.customer_name ? `<p>${esc(o.customer_name)}</p>` : ""}
+          ${o.confirmation_code ? `<p>${esc(o.confirmation_code)}</p>` : ""}
+        </div>
+      </div>
+      <ul class="kds-items">
+        ${(o.items || []).map((i) => `<li><span class="q">${i.qty}×</span>
+          <span>${esc(i.name)}${i.notes ? `<span class="note">${esc(i.notes)}</span>` : ""}</span></li>`).join("")}
+      </ul>
+      <p class="muted small">Food payment is non-refundable.</p>
+      <div class="kds-actions">
+        <button type="button" class="btn" data-fire="${id}">Fire</button>
+      </div>
+    </article>`;
+  }).join("");
+  document.querySelectorAll("[data-fire]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "Firing…";
+      try {
+        await post(`/api/kitchen/orders/${b.dataset.fire}/fire`);
+        $("#kdsMsg").textContent = "";
+        await loadBoard();
+      } catch (e) {
+        $("#kdsMsg").textContent = e.message;
+        $("#kdsMsg").className = "form-msg err";
+        b.disabled = false; b.textContent = "Fire";
+      }
     }));
 }
 

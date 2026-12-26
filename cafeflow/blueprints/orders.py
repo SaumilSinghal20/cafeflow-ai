@@ -74,6 +74,7 @@ def place_order():
             get_db(), data.get("session_id"), data.get("items"),
             data.get("payment_method"), data.get("idempotency_key"),
             coupon_code=data.get("coupon_code"),
+            coupon_codes=data.get("coupon_codes"),
             gst_rate=current_app.config["GST_RATE"],
         )
         if data.get("payment_method") == "razorpay":

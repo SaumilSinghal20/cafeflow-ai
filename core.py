@@ -161,6 +161,51 @@ CREATE TABLE IF NOT EXISTS message_log (
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS welcome_coupons (
+    id INTEGER PRIMARY KEY,
+    phone TEXT NOT NULL UNIQUE,
+    customer_id INTEGER REFERENCES customers(id),
+    code TEXT NOT NULL UNIQUE,
+    percent INTEGER NOT NULL DEFAULT 15,
+    cap_paise INTEGER NOT NULL DEFAULT 15000,
+    status TEXT NOT NULL DEFAULT 'issued',  -- issued|reserved|used
+    issued_at TEXT NOT NULL,
+    used_at TEXT,
+    order_id INTEGER,
+    checkout_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS checkout_payments (
+    id INTEGER PRIMARY KEY,
+    purpose TEXT NOT NULL,  -- reservation_token|qr_order|combined
+    reservation_id INTEGER REFERENCES reservations(id),
+    order_id INTEGER,
+    phone TEXT NOT NULL,
+    token_amount_paise INTEGER NOT NULL DEFAULT 0,
+    food_amount_paise INTEGER NOT NULL DEFAULT 0,
+    amount_paise INTEGER NOT NULL,
+    refund_amount_paise INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'created',
+    -- created|authorized|captured|failed|refunded|partially_refunded|expired
+    provider TEXT NOT NULL DEFAULT 'mock',
+    method TEXT,
+    gateway_order_id TEXT,
+    gateway_payment_id TEXT,
+    coupon_code TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    paid_at TEXT
+);
+CREATE TABLE IF NOT EXISTS token_refunds (
+    id INTEGER PRIMARY KEY,
+    reservation_id INTEGER NOT NULL REFERENCES reservations(id),
+    amount_paise INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    staff_username TEXT NOT NULL,
+    staff_role TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'mock',
+    mock INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_customers_last_visit ON customers(last_visit);
 CREATE INDEX IF NOT EXISTS idx_reservations_slot ON reservations(date, time);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
@@ -205,6 +250,15 @@ def init_db(conn):
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
         if col not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    # Race-safe seat lock: one active reservation per table+slot, enforced
+    # by the DB itself (two simultaneous checkouts cannot both win).
+    try:
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_reservation_table_slot_active "
+            "ON reservations(date, time, table_code) "
+            "WHERE table_code IS NOT NULL AND status IN ('confirmed','hold')")
+    except Exception:
+        pass  # legacy DB with duplicates: app-level check still applies
     conn.commit()
 
 
@@ -218,7 +272,9 @@ def cafe_now():
 
 BOOKING_WINDOW_DAYS = 7
 TOKEN_DEFAULTS = {"token_small_paise": "30000", "token_large_paise": "50000",
-                  "token_late_policy": "kept"}  # kept | credit
+                  "token_late_policy": "kept",  # kept | credit
+                  "welcome_enabled": "1", "welcome_percent": "15",
+                  "welcome_cap_paise": "15000"}
 
 
 def get_setting(conn, key):
@@ -240,6 +296,59 @@ def set_setting(conn, key, value):
 def token_amount_for(conn, party_size):
     key = "token_small_paise" if int(party_size) <= 4 else "token_large_paise"
     return int(get_setting(conn, key))
+
+
+def welcome_settings(conn):
+    return {"welcome_enabled": str(get_setting(conn, "welcome_enabled")) == "1",
+            "welcome_percent": int(get_setting(conn, "welcome_percent")),
+            "welcome_cap_paise": int(get_setting(conn, "welcome_cap_paise"))}
+
+
+def issue_welcome_coupon(conn, customer_id, phone):
+    """One-time welcome coupon on FIRST verified registration, once per
+    phone ever. System-generated code is allowed ONLY here; owner offers
+    still require owner-set codes. Returns dict or None."""
+    if not welcome_settings(conn)["welcome_enabled"]:
+        return None
+    existing = conn.execute("SELECT * FROM welcome_coupons WHERE phone=?",
+                            (phone,)).fetchone()
+    if existing:
+        return dict(existing)
+    s = welcome_settings(conn)
+    for _ in range(20):
+        code = "WELCOME-" + secrets.token_hex(3).upper()
+        try:
+            conn.execute(
+                "INSERT INTO welcome_coupons(phone,customer_id,code,percent,"
+                "cap_paise,status,issued_at) VALUES(?,?,?,?,?,'issued',?)",
+                (phone, customer_id, code, s["welcome_percent"],
+                 s["welcome_cap_paise"], _now()))
+            conn.commit()
+            break
+        except Exception:
+            conn.rollback()
+            existing = conn.execute(
+                "SELECT * FROM welcome_coupons WHERE phone=?",
+                (phone,)).fetchone()
+            if existing:
+                return dict(existing)
+    row = conn.execute("SELECT * FROM welcome_coupons WHERE phone=?",
+                       (phone,)).fetchone()
+    return dict(row) if row else None
+
+
+def welcome_coupon_for(conn, phone):
+    try:
+        row = conn.execute("SELECT * FROM welcome_coupons WHERE phone=?",
+                           (phone,)).fetchone()
+    except Exception:
+        return None
+    if not row:
+        return None
+    d = dict(row)
+    return {"code": d["code"], "percent": d["percent"],
+            "cap_paise": d["cap_paise"], "status": d["status"],
+            "issued_at": d["issued_at"], "used_at": d["used_at"]}
 
 
 def _now():
@@ -297,9 +406,36 @@ def expire_stale_holds(conn):
              AND hold_expires_at < ?""",
         (_now(),),
     )
-    if cur.rowcount:
+    n = cur.rowcount
+    # Checkout session expiry: unpaid combined checkout releases the seat,
+    # cancels the scheduled pre-order and frees a reserved welcome coupon.
+    try:
+        stale = conn.execute(
+            """SELECT cp.id, cp.order_id FROM checkout_payments cp
+               JOIN reservations r ON r.id = cp.reservation_id
+               WHERE cp.status IN ('created','authorized')
+                 AND r.status = 'expired'""").fetchall()
+        for cp in stale:
+            conn.execute("UPDATE checkout_payments SET status='expired' "
+                         "WHERE id=?", (cp["id"],))
+            if cp["order_id"]:
+                conn.execute(
+                    "UPDATE orders SET status='cancelled', "
+                    "payment_status='failed', cancelled_at=? "
+                    "WHERE id=? AND status='scheduled'", (_now(), cp["order_id"]))
+                conn.execute(
+                    "UPDATE payments SET status='failed' WHERE order_id=? "
+                    "AND status IN ('created','pending')", (cp["order_id"],))
+            conn.execute(
+                "UPDATE welcome_coupons SET status='issued', checkout_id=NULL "
+                "WHERE checkout_id=? AND status='reserved'", (cp["id"],))
+        if stale:
+            conn.commit()
+    except Exception:
+        conn.rollback()
+    if n:
         conn.commit()
-    return cur.rowcount
+    return n
 
 
 def _active_slot_usage(conn, res_date, res_time):
@@ -320,7 +456,7 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
                        source_ip=None, hold_minutes=0, free_party_cap=None,
                        walkin_buffer_fraction=0.0, deposit_paid=False,
                        table_code=None, token_amount_paise=0,
-                       messaging_settings=None):
+                       messaging_settings=None, notify=True, token_checkout=False):
     """Create a reservation. Defaults preserve the original demo behaviour
     (instant confirm, full capacity); the Flask API passes the anti-prank
     policy (hold_minutes=10, free_party_cap=6, walkin_buffer_fraction=0.20).
@@ -368,11 +504,11 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         "SELECT * FROM customers WHERE phone = ?", (phone,)).fetchone()
     flagged = bool(customer_row and (customer_row["prank_flag"]
                                      or (customer_row["no_show_count"] or 0) >= 2))
-    if flagged and not deposit_paid:
+    if flagged and not deposit_paid and not token_checkout:
         raise DepositRequiredError(
             "A refundable token deposit is required for this phone number "
             "due to previous no-shows. It is adjusted in your final bill.")
-    if free_party_cap and party_size > free_party_cap and not deposit_paid:
+    if free_party_cap and party_size > free_party_cap and not deposit_paid and not token_checkout:
         raise DepositRequiredError(
             f"Parties above {free_party_cap} guests need a refundable token "
             f"deposit (adjusted in your bill) or owner approval. "
@@ -393,7 +529,7 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
     # the rest stays for walk-ins / deposit-paid / owner-entered bookings.
     cover_cap = SLOT_CAPACITY_COVERS
     table_cap = SLOT_CAPACITY_TABLES
-    if walkin_buffer_fraction and not deposit_paid:
+    if walkin_buffer_fraction and not deposit_paid and not token_checkout:
         cover_cap = int(SLOT_CAPACITY_COVERS * (1 - walkin_buffer_fraction))
         table_cap = int(SLOT_CAPACITY_TABLES * (1 - walkin_buffer_fraction))
     if agg["tables"] >= table_cap or agg["covers"] + party_size > cover_cap:
@@ -422,7 +558,8 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
             .isoformat(timespec="seconds")
         confirm_code = str(int(hashlib.sha256((seed + "confirm").encode())
                                .hexdigest()[:8], 16) % 900000 + 100000)
-    cur = conn.execute(
+    try:
+        cur = conn.execute(
         """INSERT INTO reservations
            (customer_id, name, phone, date, time, party_size, status,
             confirmation_code, created_at, hold_expires_at, confirm_code, source_ip,
@@ -431,11 +568,18 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         (customer_id, name, phone, res_date, res_time, party_size, status,
          code, _now(), hold_expires, confirm_code, source_ip, table_code,
          token_amount_paise, token_status),
-    )
+        )
+    except Exception as e:
+        conn.rollback()
+        if 'UNIQUE' in str(e) or 'unique' in str(e):
+            raise SlotFullError(
+                f"Table {table_code} was just taken for {res_time} on "
+                f"{res_date}. Please pick another time or table.")
+        raise
     checkin_pin = None
     if token_status == "paid":
         checkin_pin = _issue_checkin_pin(conn, cur.lastrowid)
-    if hold_minutes and token_status == "pending":
+    if notify and hold_minutes and token_status == "pending":
         messaging.send_message(
             conn, phone,
             f"Brew & Bean: table {table_code or ''} held for {res_date} "
@@ -444,14 +588,14 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
             f"adjusted in your bill.",
             customer_id=customer_id, settings=messaging_settings,
             kind="booking")
-    elif hold_minutes:
+    elif notify and hold_minutes:
         messaging.send_message(
             conn, phone,
             f"Brew & Bean: your table hold code is {confirm_code}. "
             f"Confirm within {hold_minutes} minutes or the hold expires.",
             customer_id=customer_id, settings=messaging_settings,
             kind="booking")
-    else:
+    elif notify:
         # Booking confirmation (mock log / Twilio sandbox / Meta cloud).
         messaging.send_message(
             conn, phone,
@@ -550,6 +694,23 @@ def pay_reservation_token(conn, reservation_id, payment_id=None):
                     token_status='paid', token_payment_id=? WHERE id=?""",
                  (payment_id, reservation_id))
     pin = _issue_checkin_pin(conn, reservation_id)
+    # Unified payment ledger: legacy token-only payment is a checkout too.
+    try:
+        if not conn.execute(
+                "SELECT 1 FROM checkout_payments WHERE reservation_id=?",
+                (reservation_id,)).fetchone():
+            conn.execute(
+            """INSERT OR IGNORE INTO checkout_payments(purpose,reservation_id,
+               phone,token_amount_paise,food_amount_paise,amount_paise,status,
+               provider,gateway_payment_id,idempotency_key,created_at,paid_at)
+               VALUES('reservation_token',?,?,?,0,?,'captured',?,?,?,?,?)""",
+            (reservation_id, row["phone"], row["token_amount_paise"],
+             row["token_amount_paise"],
+             "razorpay" if payment_id and not str(payment_id).startswith("mock")
+             else "mock", payment_id, f"token-{reservation_id}",
+             _now(), _now()))
+    except Exception:
+        pass
     conn.commit()
     row = conn.execute("SELECT * FROM reservations WHERE id=?",
                        (reservation_id,)).fetchone()

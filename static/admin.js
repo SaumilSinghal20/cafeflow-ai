@@ -33,8 +33,7 @@ async function loadDashboard() {
     live_offers: "Live offers", redemptions_total: "Coupon redemptions" };
   $("#metrics").innerHTML = Object.entries(labels).map(([k, label]) =>
     `<div class="metric"><b>${esc(m[k])}</b><span>${label}</span></div>`).join("");
-  const res = await api("/api/owner/reservations");
-  $("#resList").innerHTML = table(res.reservations.slice(0, 10));
+  await loadReservationsPanel();
   const fb = await api("/api/owner/feedback");
   $("#fbList").innerHTML = table(fb.feedback.slice(0, 10));
   if (staffRole === "owner" || !staffRole) {
@@ -51,6 +50,96 @@ async function loadDashboard() {
 
 /* B3 owner panels: orders summary, printable table QRs, anti-prank watch */
 const inr = (paise) => "₹" + (paise / 100).toLocaleString("en-IN");
+
+/* Discretionary token refund (owner/manager only; server 403s cashier/
+   kitchen). Token only — there is deliberately no food refund control
+   anywhere: food payment is non-refundable. Reason is required and the
+   refund is audit-logged server-side (token_refunds in payments). */
+function canRefundToken() {
+  /* Hide for known non-owner/manager roles; if the role is not known yet,
+     show it and let the server's 403 be the guard. */
+  return !staffRole || staffRole === "owner" || staffRole === "manager";
+}
+function tokenRefundEligible(r) {
+  return Number(r && r.token_amount_paise) > 0
+    && ["paid", "kept", "credit"].includes(r.token_status);
+}
+function tokenRefundFormHtml(r) {
+  if (!tokenRefundEligible(r)) return "";
+  if (!canRefundToken())
+    return '<small class="muted">Token refund: owner/manager only</small>';
+  return `<form class="token-refund-form" data-refund-token-form="${esc(r.id)}">
+    <input name="reason" required minlength="3" maxlength="500"
+      placeholder="Reason (required)"
+      aria-label="Reason for refunding the token on reservation ${esc(r.confirmation_code || r.id)}">
+    <button class="btn ghost small" type="submit">Refund token ${inr(Number(r.token_amount_paise))}</button>
+  </form>`;
+}
+function setTokenRefundMsg(text, ok) {
+  ["#tokenRefundMsg", "#resRefundMsg"].forEach((sel) => {
+    const el = $(sel); if (el) msg(el, text, ok);
+  });
+}
+document.addEventListener("submit", async (e) => {
+  const form = e.target.closest && e.target.closest("[data-refund-token-form]");
+  if (!form) return;
+  e.preventDefault();
+  const reservationId = form.dataset.refundTokenForm;
+  const reason = String(new FormData(form).get("reason") || "").trim();
+  if (reason.length < 3) {
+    setTokenRefundMsg("A reason note is required for a token refund.", false);
+    form.querySelector('[name="reason"]')?.focus();
+    return;
+  }
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn) { btn.disabled = true; btn.textContent = "Refunding token…"; }
+  try {
+    const r = await post(`/api/owner/reservations/${reservationId}/refund-token`,
+      { reason });
+    await Promise.allSettled([loadPaymentsPanel(), loadReservationsPanel()]);
+    setTokenRefundMsg(
+      `Token refunded: ${inr(Number(r.refund_amount_paise || 0))} for reservation ` +
+      `#${r.id ?? reservationId} by ${r.staff_username || "staff"}` +
+      `${r.staff_role ? ` (${r.staff_role})` : ""}. ` +
+      `${r.note || "Token only — food payment remains non-refundable."}` +
+      `${r.mock_refund ? " Mock refund — no real money moved." : ""}`, true);
+  } catch (err) {
+    setTokenRefundMsg(err.message, false);
+    if (btn) { btn.disabled = false; btn.textContent = "Refund token"; }
+  }
+});
+function renderReservations(reservations) {
+  const box = $("#resList"); if (!box) return;
+  if (!reservations.length) {
+    box.innerHTML = '<p class="muted">No reservations yet.</p>';
+    return;
+  }
+  box.innerHTML = `<table><thead><tr>
+    <th>Guest</th><th>When</th><th>Table</th><th>Status</th><th>Ref</th>
+    <th>Token</th><th>Token refund</th></tr></thead><tbody>${
+    reservations.map((r) => `<tr>
+      <td>${esc(r.name || "—")}<br><small class="muted">${esc(r.phone || "")}</small></td>
+      <td>${esc(r.date || "—")} ${esc(r.time || "")}</td>
+      <td>${esc(r.table_code || "—")} · ${esc(r.party_size ?? "—")} guests</td>
+      <td>${esc(r.status || "—")}</td>
+      <td>${esc(r.confirmation_code || r.id)}</td>
+      <td>${Number(r.token_amount_paise) > 0
+        ? `${inr(Number(r.token_amount_paise))}<br><small class="muted">${esc(r.token_status || "")}</small>`
+        : "—"}</td>
+      <td>${tokenRefundFormHtml(r) || '<small class="muted">—</small>'}</td>
+    </tr>`).join("")}</tbody></table>`;
+}
+async function loadReservationsPanel() {
+  try {
+    const res = await api("/api/owner/reservations");
+    renderReservations((res.reservations || []).slice(0, 10));
+    return res.reservations || [];
+  } catch (e) {
+    const box = $("#resList");
+    if (box) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    return [];
+  }
+}
 async function loadOrdersPanel() {
   try {
     const o = await api("/api/owner/orders");
@@ -96,9 +185,74 @@ async function loadSuspiciousPanel() {
     $("#suspiciousList").innerHTML =
       (rows.length ? "<p><strong>Phones to watch</strong></p>" + table(rows.slice(0, 8)) : "") +
       (ips.length ? "<p><strong>Sources booking for many phones</strong></p>" + table(ips.slice(0, 8)) : "") ||
-      '<p class="muted">Nothing suspicious right now. Holds, walk-in buffer and per-phone limits are guarding the book.</p>';
+      '<p class="muted">Nothing suspicious right now. 10-minute seat holds, walk-in buffer and per-phone limits are guarding the book.</p>';
   } catch (e) { $("#suspiciousList").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
+/* Payments card: recent payments + token report + welcome coupon usage.
+   Field names are read defensively so extra server fields never break it. */
+function humanKey(k) {
+  return String(k).replace(/_paise$/, "").replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+async function loadPaymentsPanel() {
+  const box = $("#paymentsPanel"); if (!box) return;
+  try {
+    const [d, reservations] = await Promise.all([
+      api("/api/owner/payments"),
+      api("/api/owner/reservations")
+        .then((r) => r.reservations || []).catch(() => []),
+    ]);
+    const payments = d.payments || [];
+    const tokenRefunds = d.token_refunds || [];
+    const refundable = reservations.filter(tokenRefundEligible);
+    const tokenReport = d.token_report || {};
+    const welcome = d.welcome || {};
+    const tokenRows = Object.entries(tokenReport).map(([k, v]) => ({
+      measure: humanKey(k),
+      value: /_paise$/.test(k) && typeof v === "number" ? inr(v) : v,
+    }));
+    const issued = Number(welcome.issued || 0), used = Number(welcome.used || 0);
+    box.innerHTML = `
+      <div class="metrics" style="margin-bottom:1rem">
+        <div class="metric"><b>${issued}</b><span>Welcome coupons issued</span></div>
+        <div class="metric"><b>${used}</b><span>Welcome coupons used${issued ? ` (${Math.round(used / issued * 100)}%)` : ""}</span></div>
+        <div class="metric"><b>${payments.length}</b><span>Recent payments shown</span></div>
+      </div>
+      ${tokenRows.length ? `<h4 class="settings-subhead">Booking token report (future table-only bookings)</h4>
+        <div class="table-wrap">${table(tokenRows)}</div>` : ""}
+      <h4 class="settings-subhead">Refund a booking token (owner/manager discretion)</h4>
+      <p class="muted small">Token only, with a reason — every refund is audit-logged below. Food payment is non-refundable; there is no food refund.</p>
+      ${refundable.length ? refundable.map((r) => `
+        <div class="token-refund-row">
+          <span><strong>${esc(r.confirmation_code || ("#" + r.id))}</strong> · ${esc(r.name || "—")} · ${esc(r.date || "")} ${esc(r.time || "")} · Table ${esc(r.table_code || "—")}
+          <br><small class="muted">Token ${inr(Number(r.token_amount_paise))} · ${esc(r.token_status)}</small></span>
+          ${tokenRefundFormHtml(r)}
+        </div>`).join("")
+        : '<p class="muted">No refundable tokens right now — a token shows here while it is paid, kept or in credit.</p>'}
+      <h4 class="settings-subhead">Token refund audit</h4>
+      ${tokenRefunds.length ? `<div class="table-wrap">${table(tokenRefunds.map((a) => ({
+        who: `${a.staff_username || "—"}${a.staff_role ? ` (${a.staff_role})` : ""}`,
+        when: a.created_at || "—",
+        amount: a.amount_paise != null ? inr(Number(a.amount_paise)) : "—",
+        reason: a.reason || "—",
+        reservation: a.reservation_id != null ? "#" + a.reservation_id : "—",
+        via: `${a.provider || "—"}${a.mock ? " (mock)" : ""}`,
+      })))}</div>` : '<p class="muted">No discretionary token refunds yet.</p>'}
+      <h4 class="settings-subhead">Recent payments</h4>
+      ${payments.length ? `<div class="table-wrap">${table(payments.slice(0, 15).map((p) => ({
+        when: p.created_at || p.paid_at || p.date || "—",
+        customer: p.customer_name || p.name || p.phone_masked || p.phone || "—",
+        for: p.kind || p.type || p.purpose || p.description || "—",
+        method: p.method || p.payment_method || p.provider || "—",
+        status: p.status || p.payment_status || "—",
+        coupon: p.coupon_code || (p.coupon_codes || [])[0] || "—",
+        amount: p.amount_paise != null ? inr(p.amount_paise)
+          : p.total_paise != null ? inr(p.total_paise) : "—",
+        ref: p.confirmation_code || p.reservation_id || p.order_id || p.id || "—",
+      })))}</div>` : '<p class="muted">No payments yet — table-only tokens, non-refundable food pre-orders and table payments will appear here.</p>'}`;
+  } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+$("#paymentsRefresh")?.addEventListener("click", loadPaymentsPanel);
 let askState = { query: "", offset: 0, rows: [] };
 async function ask(query, append = false) {
   if (!append) askState = { query, offset: 0, rows: [] };
@@ -392,7 +546,7 @@ const _loadDashboard = loadDashboard;
 loadDashboard = async function () {
   await applyRole();
   await _loadDashboard();
-  loadStaffPanel(); loadThemePanel(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory();
+  loadStaffPanel(); loadThemePanel(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory(); loadPaymentsPanel();
 };
 
 async function loadTokenSettings() {
@@ -402,6 +556,11 @@ async function loadTokenSettings() {
     form.token_small.value = s.token_small_paise / 100;
     form.token_large.value = s.token_large_paise / 100;
     form.token_late_policy.value = s.token_late_policy;
+    if (form.welcome_enabled) form.welcome_enabled.checked = !!s.welcome_enabled;
+    if (form.welcome_percent && s.welcome_percent != null)
+      form.welcome_percent.value = s.welcome_percent;
+    if (form.welcome_cap && s.welcome_cap_paise != null)
+      form.welcome_cap.value = s.welcome_cap_paise / 100;
   } catch { /* owner only */ }
 }
 $("#tokenSettingsForm")?.addEventListener("submit", async (e) => {
@@ -411,8 +570,12 @@ $("#tokenSettingsForm")?.addEventListener("submit", async (e) => {
     await post("/api/owner/settings", {
       token_small_paise: Math.round(Number(f.token_small) * 100),
       token_large_paise: Math.round(Number(f.token_large) * 100),
-      token_late_policy: f.token_late_policy });
-    $("#tokenSettingsMsg").textContent = "Token policy saved.";
+      token_late_policy: f.token_late_policy,
+      welcome_enabled: !!e.target.welcome_enabled?.checked,
+      welcome_percent: Number(f.welcome_percent || 0),
+      welcome_cap_paise: Math.round(Number(f.welcome_cap || 0) * 100) });
+    $("#tokenSettingsMsg").textContent = "Token & welcome policy saved.";
+    loadPaymentsPanel();
   } catch (err) { $("#tokenSettingsMsg").textContent = err.message; }
 });
 

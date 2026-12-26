@@ -23,6 +23,28 @@ let razorpayEnabled = false;   // B4: true only when server has Razorpay keys
 let idempotencyKey = null;     // one per checkout attempt; reset after success
 let currentOrder = null;
 let statusTimer = null;
+let signedInCustomer = null;   // from /api/auth/customer/me, if signed in
+
+/* Welcome coupon hint in the bill: from the order session's customer or the
+   signed-in website profile, whichever carries it. */
+function showWelcomeHint(customer) {
+  const w = customer && customer.welcome_coupon;
+  const hint = $("#welcomeCouponHint");
+  if (!hint) return;
+  if (!w || !w.code || /used|redeem|expired|revoked/i.test(String(w.status || ""))) {
+    hint.classList.add("hidden"); hint.innerHTML = "";
+    return;
+  }
+  hint.classList.remove("hidden");
+  hint.innerHTML = `Your welcome coupon <strong>${esc(w.code)}</strong> — ${esc(w.percent)}% off${
+    w.cap_paise ? ` up to ${rupees(w.cap_paise)}` : ""}. ` +
+    `<button type="button" class="link-btn" id="useWelcomeCoupon">Use it</button>`;
+  $("#useWelcomeCoupon").addEventListener("click", () => {
+    const form = $("#couponForm");
+    form.elements.coupon.value = w.code;
+    form.requestSubmit();
+  });
+}
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID()
   : "ord-" + Date.now() + "-" + Math.random().toString(16).slice(2));
@@ -121,6 +143,7 @@ function showMenu() {
     });
   });
   renderMenu("All");
+  showWelcomeHint(c.welcome_coupon ? c : signedInCustomer);
   renderBill();
 }
 
@@ -205,12 +228,23 @@ function renderBill(serverOrder) {
 
 $("#couponForm").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  couponCode = new FormData(ev.target).get("coupon").trim().toUpperCase();
+  const code = new FormData(ev.target).get("coupon").trim().toUpperCase();
   const m = $("#couponMsg");
-  m.textContent = couponCode
-    ? `Coupon ${couponCode} will be checked when you place the order. Codes are created by the owner.`
-    : "";
-  m.className = "form-msg ok";
+  if (!code) {
+    m.textContent = couponCode ? "Coupon removed." : "Enter a coupon code first.";
+    couponCode = "";
+    m.className = "form-msg ok";
+  } else if (couponCode && couponCode !== code) {
+    /* Exactly one coupon per order: a second code replaces the first. */
+    m.textContent = `Only one coupon per order — ${code} replaced ${couponCode}. It will be checked when you place the order.`;
+    couponCode = code;
+    m.className = "form-msg ok";
+  } else {
+    couponCode = code;
+    m.textContent = `Coupon ${couponCode} will be checked when you place the order. Codes are created by the owner.`;
+    m.className = "form-msg ok";
+  }
+  ev.target.elements.coupon.value = couponCode;
   renderBill();
 });
 
@@ -245,6 +279,8 @@ $("#placeOrderBtn").addEventListener("click", async () => {
     });
     idempotencyKey = null;
     cart.clear(); couponCode = "";
+    $("#couponForm").elements.coupon.value = "";
+    $("#couponMsg").textContent = "";
     if (currentOrder.checkout) {
       await openRazorpayCheckout(currentOrder.checkout);
     }
@@ -291,7 +327,9 @@ function renderStatus(o) {
   const wait = o.wait_range_minutes || [o.estimated_minutes, o.estimated_minutes];
   if (o.status === "cancelled") {
     $("#waitBig").textContent = "Order cancelled";
-    $("#statusText").textContent = "Please ask staff if this was a mistake.";
+    $("#statusText").textContent = o.payment_status === "paid"
+      ? "Food payment is non-refundable, so this payment is not refunded. Please ask staff if this was a mistake."
+      : "Please ask staff if this was a mistake.";
   } else if (o.status === "ready") {
     $("#waitBig").textContent = "Ready — coming to your table";
     $("#statusText").textContent = "Fresh off the counter.";
@@ -313,10 +351,12 @@ function renderStatus(o) {
     ${o.items.map((i) => `<div class="bill-row"><span>${i.qty} × ${esc(i.name)}${i.notes ? ` <span class="muted">(${esc(i.notes)})</span>` : ""}</span>
       <span>${rupees(i.price_paise * i.qty)}</span></div>`).join("")}
     <div class="bill-row"><span class="muted">Subtotal</span><span>${rupees(o.subtotal_paise)}</span></div>
-    ${o.discount_paise ? `<div class="bill-row"><span class="muted">Coupon ${esc(o.coupon_code || "")}</span><span>−${rupees(o.discount_paise)}</span></div>` : ""}
+    ${o.discount_paise ? `<div class="bill-row"><span class="muted">Coupon ${esc(o.coupon_code || (o.coupon_codes || [])[0] || "")}</span><span>−${rupees(o.discount_paise)}</span></div>` : ""}
     <div class="bill-row"><span class="muted">GST</span><span>${rupees(o.gst_paise)}</span></div>
-    ${o.booking_token_adjustment_paise ? `<div class="bill-row"><span>Booking token adjusted</span><span>−${rupees(o.booking_token_adjustment_paise)}</span></div>` : ""}
-    <div class="bill-row total"><span>Total</span><span>${rupees(o.total_paise)}</span></div>`;
+    ${o.booking_token_adjustment_paise ? `<div class="bill-row"><span>Table-only booking token adjusted</span><span>−${rupees(o.booking_token_adjustment_paise)}</span></div>` : ""}
+    <div class="bill-row total"><span>Total</span><span>${rupees(o.total_paise)}</span></div>
+    ${o.token_excess_paise ? `<div class="bill-row"><span>Booking token excess — cafe credit</span><span>${rupees(o.token_excess_paise)}</span></div>
+    <p class="muted small">Your table-only booking token covered more than this bill. The excess stays as cafe credit — ask at the counter.</p>` : ""}`;
 }
 
 document.querySelectorAll("[data-service]").forEach((b) => {
@@ -347,6 +387,8 @@ initTable();
 (async () => {
   try {
     const { customer } = await api("/api/auth/customer/me");
+    signedInCustomer = customer;
+    showWelcomeHint(customer);
     const form = $("#sessionForm");
     form.elements.name.value = customer.name;
     form.elements.phone.value = customer.phone;

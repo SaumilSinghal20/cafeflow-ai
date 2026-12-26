@@ -784,3 +784,52 @@ img{background:#2b2118}
 .banner-design-preview .banner-svg{box-shadow:var(--shadow)}
 .live-banner .muted{margin-top:.5rem}
 html[data-theme="dark"] .banner-svg{border-color:var(--line)}
+
+/* combined reservation checkout: pre-order, one coupon, welcome coupon */
+.preorder-toggle{display:flex;gap:.7rem;align-items:flex-start;cursor:pointer;
+  border:1px solid var(--line);border-radius:10px;padding:.9rem 1rem;background:var(--bone)}
+.card label.preorder-toggle{margin-bottom:1rem}
+.preorder-toggle input{width:auto;margin:.25rem 0 0;flex:0 0 auto;accent-color:var(--green)}
+.preorder-toggle strong{display:block;color:var(--ink)}
+.preorder-toggle small{display:block;color:var(--muted);font-weight:500;margin-top:.15rem;line-height:1.45}
+.preorder-panel{border:1px solid var(--line);border-radius:10px;padding:1rem;
+  margin:-.4rem 0 1rem;background:var(--bone);min-width:0}
+.preorder-head{font-family:var(--serif);font-size:1.15rem;font-weight:600;margin:0 0 .4rem;color:var(--ink)}
+.preorder-menu{max-height:320px;overflow-y:auto;margin:.6rem 0;padding-right:.2rem}
+.preorder-cat{font-size:.72rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--caramel);margin:.9rem 0 .3rem}
+.preorder-cat:first-child{margin-top:0}
+.preorder-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.8rem;align-items:center;
+  padding:.45rem 0;border-bottom:1px solid var(--line)}
+.preorder-name{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.preorder-name small{display:block;color:var(--muted);font-weight:500}
+.qty-stepper{display:flex;align-items:center;gap:.5rem}
+.qty-stepper button{width:32px;height:32px;border-radius:50%;border:1.5px solid var(--green);
+  background:transparent;color:var(--green);font-size:1.05rem;font-weight:700;cursor:pointer;
+  display:grid;place-items:center;flex:0 0 auto}
+.qty-stepper button:hover{background:var(--green);color:#fdf8ec}
+.qty-stepper span{font-weight:700;min-width:1.3rem;text-align:center;font-variant-numeric:tabular-nums}
+.coupon-row{display:flex;gap:.6rem;margin:.8rem 0 .2rem}
+.coupon-row input{flex:1;min-width:0;margin-top:0}
+.coupon-row .btn{flex:0 0 auto}
+.preorder-summary{margin-top:.8rem}
+.summary-row{display:flex;justify-content:space-between;gap:1rem;padding:.32rem 0;font-size:.96rem}
+.summary-row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.summary-row small{color:var(--muted)}
+.summary-row.total{border-top:1px solid var(--line);margin-top:.45rem;padding-top:.7rem;
+  font-family:var(--serif);font-size:1.2rem;font-weight:600}
+.refund-copy{font-size:.86rem;color:var(--muted);line-height:1.5;margin:.8rem 0 0}
+.link-btn{background:none;border:0;padding:0;color:var(--green);font-family:var(--sans);
+  font-size:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+.welcome-offers-note{border:1px solid rgba(242,231,211,.45);border-radius:10px;
+  padding:.9rem 1.1rem;margin:0 0 1rem;color:#f2e7d3;line-height:1.55}
+.welcome-offers-note strong{color:var(--butter);letter-spacing:.06em}
+.welcome-code-row{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:.4rem 0}
+.welcome-code{font-weight:700;border:1.5px dashed var(--caramel);color:var(--ink);
+  padding:.55rem 1rem;border-radius:10px;letter-spacing:.12em;overflow-wrap:anywhere}
+.preorder-confirmed{border-top:1px solid var(--line);margin-top:1rem;padding-top:.9rem}
+@media(max-width:420px){
+  .preorder-panel{padding:.85rem}
+  .coupon-row{gap:.45rem}
+  .summary-row{font-size:.92rem}
+}

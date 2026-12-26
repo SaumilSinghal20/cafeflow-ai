@@ -21,6 +21,8 @@ ORDER_TRANSITIONS = {
     "served":    ("ready", "served"),
     "close":     ("served", "closed"),
     "cancel":    ("placed", "cancelled"),
+    "fire":      ("scheduled", "accepted"),  # pre-order fired at slot/check-in
+    "cancel_scheduled": ("scheduled", "cancelled"),
 }
 
 # 12 tables matching the website floor plan: label, zone, seats
@@ -85,6 +87,9 @@ CREATE TABLE IF NOT EXISTS orders (
     subtotal_paise INTEGER NOT NULL,
     discount_paise INTEGER NOT NULL DEFAULT 0,
     booking_token_adjustment_paise INTEGER NOT NULL DEFAULT 0,
+    token_excess_paise INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'qr',  -- qr | preorder
+    scheduled_for TEXT,
     reservation_id INTEGER,
     gst_paise INTEGER NOT NULL DEFAULT 0,
     total_paise INTEGER NOT NULL,
@@ -153,6 +158,9 @@ def ensure_order_schema(conn):
     conn.executescript(ORDER_SCHEMA)
     for col, ddl in [("booking_token_adjustment_paise",
                       "INTEGER NOT NULL DEFAULT 0"),
+                     ("token_excess_paise", "INTEGER NOT NULL DEFAULT 0"),
+                     ("kind", "TEXT NOT NULL DEFAULT 'qr'"),
+                     ("scheduled_for", "TEXT"),
                      ("reservation_id", "INTEGER")]:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(orders)")]
         if col not in cols:
@@ -387,6 +395,49 @@ def _validate_coupon(conn, coupon_code, phone, customer_id):
     return offer
 
 
+def normalize_coupon_codes(coupon_code=None, coupon_codes=None):
+    """Exactly ONE coupon per bill, server-enforced."""
+    codes = []
+    if coupon_codes:
+        if not isinstance(coupon_codes, list):
+            raise OrderError("coupon_codes must be a list.")
+        codes += [str(c).strip().upper() for c in coupon_codes if str(c).strip()]
+    if coupon_code and str(coupon_code).strip():
+        codes.append(str(coupon_code).strip().upper())
+    codes = list(dict.fromkeys(codes))
+    if len(codes) > 1:
+        raise OrderError(
+            "Only one coupon can be used per bill. Remove one and retry.")
+    return codes[0] if codes else None
+
+
+def coupon_discount(conn, code, phone, customer_id, line_items):
+    """Returns (discount_paise, offer_row_or_None, welcome_row_or_None).
+    Welcome coupon: once per phone, capped, everything eligible.
+    Owner coupons: existing offer rules. Never invents owner codes."""
+    if not code:
+        return 0, None, None
+    if code.startswith("WELCOME-"):
+        w = conn.execute("SELECT * FROM welcome_coupons WHERE code=?",
+                         (code,)).fetchone()
+        if not w or w["phone"] != phone:
+            raise OrderError("This welcome coupon belongs to another phone number.")
+        if w["status"] == "used":
+            raise OrderError("Welcome coupon already used — it works only once.")
+        if w["status"] != "issued":
+            raise OrderError("Welcome coupon is reserved in another checkout.")
+        subtotal = sum(i["price_paise"] * q for i, q, *_ in line_items)
+        return min(int(w["cap_paise"]),
+                   round(subtotal * int(w["percent"]) / 100)), None, w
+    offer = _validate_coupon(conn, code, phone, customer_id)
+    eligible = _eligible_subtotal(offer["category"],
+                                  [(i, q) for i, q, *_ in line_items])
+    if eligible <= 0:
+        raise OrderError(
+            f"Coupon {offer['coupon_code']} does not apply to these items.")
+    return round(eligible * offer["discount_percent"] / 100), offer, None
+
+
 # -------------------------------------------------------------- wait engine
 def estimate_wait_minutes(conn, own_longest_prep, exclude_order_id=None):
     """waiting = ceil(queue_load / parallel_stations) + own longest prep.
@@ -421,11 +472,21 @@ def _order_dict(conn, order_row):
     d["table_label"] = table["label"] if table else None
     d["items"] = [dict(i) for i in items]
     d["total_rupees"] = d["total_paise"] / 100
+    d.setdefault("kind", "qr")
+    d["non_refundable"] = bool(
+        d.get("kind") == "qr"
+        and d["status"] in ("accepted", "preparing", "ready", "served", "closed")
+        and d["payment_status"] in ("paid", "captured"))
+    d["refund_copy"] = (
+        "Food payment is non-refundable."
+        if d.get("kind") == "qr" else
+        "Food payment is non-refundable. No table charge was taken — "
+        "your food payment confirmed the seat.")
     return d
 
 
 def place_order(conn, session_id, items, payment_method, idempotency_key,
-                coupon_code=None, gst_rate=GST_RATE_DEFAULT):
+                coupon_code=None, gst_rate=GST_RATE_DEFAULT, coupon_codes=None):
     """Place a QR order in one transaction. Server computes all money.
     online_mock: auto-paid -> accepted (kitchen queue).
     cash_counter: payment pending -> placed (staff accept fires kitchen)."""
@@ -468,16 +529,9 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
         line_items.append((item, qty, str(entry.get("notes") or "")[:200]))
 
     subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
-    discount, offer = 0, None
-    if coupon_code:
-        offer = _validate_coupon(conn, coupon_code, session["phone"],
-                                 session["customer_id"])
-        eligible = _eligible_subtotal(offer["category"],
-                                      [(i, q) for i, q, _ in line_items])
-        if eligible <= 0:
-            raise OrderError(
-                f"Coupon {offer['coupon_code']} does not apply to these items.")
-        discount = round(eligible * offer["discount_percent"] / 100)
+    coupon_code = normalize_coupon_codes(coupon_code, coupon_codes)
+    discount, offer, welcome = coupon_discount(
+        conn, coupon_code, session["phone"], session["customer_id"], line_items)
     taxable = subtotal - discount
     gst = round(taxable * gst_rate)
     total = taxable + gst
@@ -517,32 +571,36 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
             (table_label, session["phone"], core.today().isoformat()),
         ).fetchone()
         token_adjustment = 0
+        token_excess = 0
         reservation_id = None
         if credit:
             token_adjustment = min(int(credit["token_amount_paise"]), total)
+            token_excess = int(credit["token_amount_paise"]) - token_adjustment
             reservation_id = credit["id"]
             total -= token_adjustment
         cur = conn.execute(
             """INSERT INTO orders
                (session_id, customer_id, table_id, status, payment_status,
                 payment_method, subtotal_paise, discount_paise,
-                booking_token_adjustment_paise, reservation_id, gst_paise,
+                booking_token_adjustment_paise, token_excess_paise, reservation_id, gst_paise,
                 total_paise, coupon_code, idempotency_key, estimated_minutes,
                 placed_at, accepted_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (session["id"], session["customer_id"], session["table_id"], status,
              "paid" if paid else ("created" if payment_method == "razorpay"
                                    else "pending"),
-             payment_method, subtotal, discount, token_adjustment,
+             payment_method, subtotal, discount, token_adjustment, token_excess,
              reservation_id,
-             gst, total, offer["coupon_code"] if offer else None,
+             gst, total, coupon_code,
              idempotency_key, estimate, now, now if paid else None),
         )
         if reservation_id:
             conn.execute(
                 """UPDATE reservations SET checkin_status='redeemed',
-                   token_credit_order_id=? WHERE id=?""",
-                (cur.lastrowid, reservation_id))
+                   token_credit_order_id=?,
+                   token_status=CASE WHEN ? > 0 THEN 'credit' ELSE token_status END
+                   WHERE id=?""",
+                (cur.lastrowid, token_excess, reservation_id))
         order_id = cur.lastrowid
         for item, qty, notes in line_items:
             conn.execute(
@@ -566,6 +624,12 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
                 "VALUES (?, ?, ?, ?)",
                 (offer["id"], session["customer_id"], session["phone"], now),
             )
+        if welcome:
+            cur_w = conn.execute(
+                "UPDATE welcome_coupons SET status='used', used_at=?, order_id=? "
+                "WHERE id=? AND status='issued'", (now, order_id, welcome["id"]))
+            if cur_w.rowcount != 1:
+                raise OrderError("Welcome coupon already used — it works only once.")
         conn.commit()
     except Exception:
         conn.rollback()
@@ -616,7 +680,22 @@ def kitchen_queue(conn):
                               else "CASH PENDING")
         d["needs_accept"] = r["status"] == "placed"
         out.append(d)
-    return {"orders": out, "count": len(out)}
+    upcoming = []
+    try:
+        rows2 = conn.execute(
+            """SELECT * FROM orders WHERE kind='preorder'
+               AND status='scheduled' AND payment_status IN ('paid','captured')
+               ORDER BY scheduled_for ASC, id ASC""").fetchall()
+        for r in rows2:
+            d = _order_dict(conn, r)
+            d["payment_badge"] = "PRE-ORDER PAID"
+            d["needs_accept"] = False
+            upcoming.append(d)
+    except Exception:
+        pass
+    return {"orders": out, "count": len(out),
+            "upcoming_preorders": upcoming,
+            "upcoming_count": len(upcoming)}
 
 
 def transition_order(conn, order_id, action):

@@ -52,6 +52,14 @@
       </div>
 
       <div class="card">
+        <h3>Payments</h3>
+        <p class="muted">Future table-only reservation tokens, non-refundable food pre-orders and table payments, with the token ledger and welcome-coupon usage. Table + food carries no table charge — the food payment confirms the seat. Owner/manager can refund a booking token at their discretion with a reason; food payment is non-refundable and cannot be refunded here.</p>
+        <p class="form-msg" id="tokenRefundMsg" role="status"></p>
+        <div id="paymentsPanel"><p class="muted">Loading…</p></div>
+        <p style="margin-top:1rem"><button class="btn ghost small" type="button" id="paymentsRefresh">Refresh payments</button></p>
+      </div>
+
+      <div class="card">
         <h3>Table QR codes</h3>
         <p class="muted">Print one per table. Each code opens ordering for that exact table — the token inside stops fake orders from home. Demo tokens rotate when the free-tier database reseeds.</p>
         <div id="qrGrid" class="qr-grid"></div>
@@ -60,7 +68,7 @@
 
       <div class="card">
         <h3>Suspicious reservations</h3>
-        <p class="muted">Anti-prank watch: expired holds, no-shows and one source booking for many phones.</p>
+        <p class="muted">Anti-prank watch: expired 10-minute seat holds, no-shows and one source booking for many phones.</p>
         <div id="suspiciousList"><p class="muted">Loading…</p></div>
       </div>
 
@@ -114,13 +122,21 @@
 
       <div class="card" data-owner-only>
         <h3>Booking token policy</h3>
-        <p class="muted">Same-day booking free. Future dates (up to 7 days ahead) need a token, adjusted in the bill. Free cancellation up to 2 hours before.</p>
+        <p class="muted">The token applies only to future table-only bookings (up to 7 days ahead), adjusted in the bill; token refund on cancellation at least 2 hours before, and that refund applies to the token only. Table + food has no table charge — the food payment confirms the seat — and food payment is non-refundable, including on cancellation. Same-day table-only booking is free. Seats are held for 10 minutes while the guest orders and pays; expiry releases the seat.</p>
         <form id="tokenSettingsForm">
-          <label>Token 1–4 guests (₹) <input name="token_small" type="number" min="0" step="50"></label>
-          <label>Token 5+ guests (₹) <input name="token_large" type="number" min="0" step="50"></label>
+          <label>Table-only token 1–4 guests (₹) <input name="token_small" type="number" min="0" step="50"></label>
+          <label>Table-only token 5+ guests (₹) <input name="token_large" type="number" min="0" step="50"></label>
           <label>Late cancel / no-show
             <select name="token_late_policy"><option value="kept">Token kept</option><option value="credit">Cafe credit</option></select></label>
-          <button class="btn" type="submit">Save token policy</button>
+          <h4 class="settings-subhead">Welcome coupon for new customers</h4>
+          <p class="muted">Issued once when a customer first signs in with their phone. One coupon per order, same as owner codes.</p>
+          <label style="display:flex;gap:.6rem;align-items:flex-start;font-weight:500">
+            <input type="checkbox" name="welcome_enabled" style="width:auto;margin-top:.25rem">
+            <span>Give new customers a welcome coupon</span>
+          </label>
+          <label>Welcome discount % <input name="welcome_percent" type="number" min="0" max="90" step="1"></label>
+          <label>Welcome discount cap (₹) <input name="welcome_cap" type="number" min="0" step="10"></label>
+          <button class="btn" type="submit">Save token &amp; welcome policy</button>
           <p class="form-msg" id="tokenSettingsMsg"></p>
         </form>
       </div>
@@ -138,7 +154,7 @@
 
       <div class="card">
         <h3>AI Data Assistant — check every entry</h3>
-        <p class="muted">Ask in English or Hinglish: sales, transactions, token payments, refunds/credits, bookings, no-shows/late guests, top items, repeat customers, coupon redemptions, kitchen orders, staff actions. Read-only — it never changes data, and phone numbers stay masked except your own customer lookup.</p>
+        <p class="muted">Ask in English or Hinglish: sales, transactions, token payments, token refunds/credits, bookings, no-shows/late guests, top items, repeat customers, coupon redemptions, kitchen orders, staff actions. Read-only — it never changes data, and phone numbers stay masked except your own customer lookup.</p>
         <p class="muted small" id="aiProviderStatus">Checking AI providers…</p>
         <form id="askForm" class="ask-row">
           <input name="query" placeholder="e.g. aaj ki sales kitni hui? · show today's transactions · token payments this week">
@@ -148,7 +164,7 @@
           <button type="button" data-q="aaj ki sales kitni hui?">aaj ki sales</button>
           <button type="button" data-q="show today's transactions">today's transactions</button>
           <button type="button" data-q="token payments this week">token payments</button>
-          <button type="button" data-q="refunds and credits last 7 days">refunds &amp; credits</button>
+          <button type="button" data-q="refunds and credits last 7 days">token refunds &amp; credits</button>
           <button type="button" data-q="no-shows and late guests">no-shows / late</button>
           <button type="button" data-q="top selling items this month">top items</button>
           <button type="button" data-q="repeat vs new customers this month">repeat vs new</button>
@@ -199,7 +215,9 @@
       </div>
 
       <div class="two-col">
-        <div class="card"><h3>Latest reservations</h3><div id="resList" class="table-wrap"></div></div>
+        <div class="card"><h3>Latest reservations</h3>
+          <p class="form-msg" id="resRefundMsg" role="status"></p>
+          <div id="resList" class="table-wrap"></div></div>
         <div class="card"><h3>Latest feedback</h3><div id="fbList" class="table-wrap"></div></div>
       </div>
     </div>

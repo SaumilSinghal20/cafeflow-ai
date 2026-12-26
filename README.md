@@ -28,10 +28,17 @@ demo instead):
 - **Website** — photographic hero, interactive floor plan (pick your exact
   table), signature drink, menu, gallery, offers, feedback, dark mode,
   mobile-first (360px, keyboard-accessible tables, WCAG AA contrast)
-- **Reservations** — verified-phone booking, per-table Free/Taken slots,
-  past slots disabled (IST), same-day free, future dates (up to 7 days
-  ahead) need a ₹300/₹500 token adjusted in the bill, 10-minute hold with
-  live countdown, persistent confirmation card with cancel
+- **Reservations + payments** — verified-phone booking, per-table
+  Free/Taken slots, past slots disabled (IST), 10-minute seat-hold
+  checkout session (seat locked while you pay; expiry releases it).
+  Rule table: same-day table-only = free; future table-only (≤7 days) =
+  ₹300/₹500 token, adjusted in the bill, refunded on cancel ≥2h before;
+  table + pre-ordered food = NO table charge, food payment itself
+  confirms the seat; QR food-only = food payment only. **Food payment is
+  non-refundable** (pre-order and QR). Exactly one coupon per bill;
+  first verified registration gets a one-time welcome coupon
+  (default 15% up to ₹150, owner-configurable). Pre-orders appear in
+  the kitchen as upcoming and fire at the slot.
 - **QR ordering** (`/order`) — table QR token, welcome-back/usual-item
   recognition by phone, cart + notes, owner coupon, GST bill, pay online
   or at counter, live status + waiting-time range, silent service buttons
@@ -105,9 +112,10 @@ and a prankster can't lock the whole floor for free. Layers:
   payment on an expired hold even from an old tab, and another guest
   can immediately book the same table/slot. Both paths are covered by
   automated tests (`test_hold_expiry_releases_and_blocks_payment`).
-- **Token policy** — same-day free, future dates token-backed
-  (adjusted in the bill, refunded on cancel ≥2h before), bookings open
-  only 7 days ahead — enforced on the server, not just the date picker.
+- **Token policy** — token only for table-only future booking (adjusted
+  in the bill, excess becomes cafe credit, refunded on cancel ≥2h
+  before); table+food takes no token. Bookings open only 7 days ahead —
+  enforced on the server, not just the date picker.
 - **Verified check-in** — paying the token issues a secret 6-digit PIN
   (stored hashed, shown once). Staff (owner/manager/cashier) verify
   booking reference/phone + PIN at arrival; only then is the token

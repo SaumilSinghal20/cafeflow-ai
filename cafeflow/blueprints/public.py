@@ -73,6 +73,7 @@ def cafe():
                         "window_days": core.BOOKING_WINDOW_DAYS,
                         "token_small_paise": int(core.get_setting(db, "token_small_paise")),
                         "token_large_paise": int(core.get_setting(db, "token_large_paise"))},
+                    "welcome_coupon": core.welcome_settings(db),
                     "offers": core.list_public_offers(db),
                     "time_slots": core.TIME_SLOTS})
 
@@ -252,6 +253,67 @@ def pay_token(reservation_id):
         return jsonify(core.pay_reservation_token(db, reservation_id, payment_id))
     except ValueError as e:
         return error(str(e), 400)
+
+
+@bp.post("/api/checkout/reservation")
+def checkout_reservation():
+    """Table + optional pre-order food, ONE payment, 10-min seat hold."""
+    from flask import session as flask_session
+    if not flask_session.get("customer_id"):
+        return error("Please sign in with your phone to reserve a table.",
+                     401, auth_required=True)
+    data = json_body(request)
+    if data.get("website") or data.get("company_url"):
+        return error("Reservation could not be processed.", 400)
+    import checkout as checkout_svc
+    import payments as pay_svc
+    cfg = current_app.config
+    settings = pay_svc.settings_from_config(cfg)
+    try:
+        result, created = checkout_svc.create_checkout(
+            get_db(), data.get("name"),
+            flask_session.get("customer_phone") or data.get("phone"),
+            data.get("date"), data.get("time"), data.get("party_size"),
+            table_code=data.get("table_code"), items=data.get("items"),
+            coupon_code=data.get("coupon_code"),
+            coupon_codes=data.get("coupon_codes"),
+            idempotency_key=data.get("idempotency_key"),
+            source_ip=client_ip(), free_party_cap=cfg["FREE_PARTY_CAP"],
+            walkin_buffer_fraction=cfg["WALKIN_BUFFER_FRACTION"],
+            gst_rate=cfg["GST_RATE"],
+            razorpay_enabled=pay_svc.is_enabled(settings))
+        result["mock_payment"] = not pay_svc.is_enabled(settings)
+        return jsonify(result), 201 if created else 200
+    except checkout_svc.CheckoutError as e:
+        return error(str(e), e.status)
+    except Exception as e:
+        import orders as order_svc
+        if isinstance(e, order_svc.OrderError):
+            return error(str(e), 400)
+        raise
+
+
+@bp.post("/api/checkout/<int:checkout_id>/pay")
+def checkout_pay(checkout_id):
+    from flask import session as flask_session
+    if not flask_session.get("customer_id"):
+        return error("Please sign in with your phone first.", 401,
+                     auth_required=True)
+    import checkout as checkout_svc
+    import payments as pay_svc
+    data = json_body(request)
+    try:
+        return jsonify(checkout_svc.pay_checkout(
+            get_db(), checkout_id, flask_session.get("customer_phone"),
+            action=data.get("action"), method=data.get("method"),
+            razorpay_order_id=data.get("razorpay_order_id"),
+            razorpay_payment_id=data.get("razorpay_payment_id"),
+            razorpay_signature=data.get("razorpay_signature"),
+            settings=pay_svc.settings_from_config(current_app.config)))
+    except checkout_svc.CheckoutError as e:
+        return error(str(e), e.status)
+    except pay_svc.PaymentError as e:
+        return error(str(e), 502)
 
 
 @bp.post("/api/reservations/<int:reservation_id>/confirm")

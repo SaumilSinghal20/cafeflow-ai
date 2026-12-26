@@ -59,7 +59,8 @@ def get_settings():
     db = get_db()
     return jsonify({"token_small_paise": int(core.get_setting(db, "token_small_paise")),
                     "token_large_paise": int(core.get_setting(db, "token_large_paise")),
-                    "token_late_policy": core.get_setting(db, "token_late_policy")})
+                    "token_late_policy": core.get_setting(db, "token_late_policy"),
+                    **core.welcome_settings(db)})
 
 
 @bp.post("/settings")
@@ -76,7 +77,47 @@ def post_settings():
             core.set_setting(db, key, val)
     if data.get("token_late_policy") in ("kept", "credit"):
         core.set_setting(db, "token_late_policy", data["token_late_policy"])
+    if "welcome_enabled" in data:
+        core.set_setting(db, "welcome_enabled",
+                         "1" if data["welcome_enabled"] else "0")
+    if "welcome_percent" in data:
+        val = int(data["welcome_percent"])
+        if val < 0 or val > 90:
+            return error("Welcome percent out of range.", 400)
+        core.set_setting(db, "welcome_percent", val)
+    if "welcome_cap_paise" in data:
+        val = int(data["welcome_cap_paise"])
+        if val < 0 or val > 1000000:
+            return error("Welcome cap out of range.", 400)
+        core.set_setting(db, "welcome_cap_paise", val)
     return get_settings()
+
+
+@bp.post("/reservations/<int:reservation_id>/refund-token")
+@OPS
+def refund_token(reservation_id):
+    """Owner/manager discretionary token refund (cashier/kitchen 403 via
+    OPS role guard). Reason + audit log required."""
+    import checkout as checkout_svc
+    staff = current_staff() or {}
+    settings = payment_svc.settings_from_config(current_app.config)
+    client = payment_svc.client_from_settings(settings)
+    try:
+        return jsonify(checkout_svc.refund_token_discretionary(
+            get_db(), reservation_id, staff.get("username") or "staff",
+            staff.get("role") or "owner",
+            json_body(request).get("reason"), razorpay_client=client))
+    except checkout_svc.CheckoutError as e:
+        return error(str(e), e.status)
+    except payment_svc.PaymentError as e:
+        return error(str(e), 502)
+
+
+@bp.get("/payments")
+@OPS
+def payments_list():
+    import checkout as checkout_svc
+    return jsonify(checkout_svc.admin_payments(get_db()))
 
 
 @bp.get("/reservations")

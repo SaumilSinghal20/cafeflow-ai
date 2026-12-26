@@ -154,7 +154,7 @@
     <div class="reveal">
       <p class="eyebrow">02 · Save your corner</p>
       <h2>Reserve a table</h2>
-      <p class="muted">Pick a table on the <a href="#floor">floor plan</a>, then a date and time. If a slot is full, we tell you instantly — no double bookings, no waiting at the door.</p>
+      <p class="muted">Pick a table on the <a href="#floor">floor plan</a>, then a date and time. If a slot is full, we tell you instantly — no double bookings, no waiting at the door. Your seat is held for 10 minutes while you order and pay; if the hold expires, the seat is released.</p>
       <p class="selected-table" id="selectedTableSummary">Your table: <strong>Window table W2</strong> — change it on the floor plan.</p>
       <p class="availability-head" id="availabilityHead">Times for Window table W2</p>
       <div id="availability" class="availability" role="group" aria-label="Available times for your chosen table"></div>
@@ -171,11 +171,32 @@
       </div>
       <label>Your table <input name="seat_preference" id="seatPreference" value="Window table W2" readonly></label>
       <label>Guests <input name="party_size" type="number" min="1" max="20" value="2" required></label>
+      <label class="preorder-toggle">
+        <input type="checkbox" id="addFoodToggle">
+        <span><strong>Add food for when you arrive</strong>
+        <small>Optional pre-order — no table charge: your food payment confirms the seat, and the food is fired when you check in. Food payment is non-refundable.</small></span>
+      </label>
+      <div id="preorderPanel" class="preorder-panel hidden">
+        <p class="preorder-head">Pre-order menu</p>
+        <p class="form-note" id="preorderWelcomeHint"></p>
+        <div id="preorderMenu" class="preorder-menu" aria-live="polite">
+          <p class="muted">Loading the menu…</p>
+        </div>
+        <div class="coupon-row">
+          <input id="preorderCoupon" type="text" placeholder="Coupon code (one only)"
+                 aria-label="Coupon code" autocomplete="off" style="text-transform:uppercase">
+          <button class="btn ghost small" type="button" id="preorderCouponApply">Apply</button>
+        </div>
+        <p class="form-note">One coupon per booking — applying another code replaces the first.</p>
+        <p class="form-msg" id="preorderCouponMsg" role="status"></p>
+        <div id="preorderSummary" class="preorder-summary" aria-live="polite"></div>
+        <p class="refund-copy">Food payment is non-refundable. Cancelling the booking does not refund the food payment.</p>
+      </div>
       <!-- honeypot: hidden from humans, bots fill it (anti-prank) -->
       <input name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
       <p class="form-note" id="reservePolicyNote" role="status"></p>
       <p class="form-note" id="reserveAuthNote">Book up to 7 days ahead. Sign in with your phone to book.</p>
-      <button class="btn wide" type="submit">Confirm reservation</button>
+      <button class="btn wide" type="submit" id="reserveSubmit">Confirm reservation</button>
       <p class="form-msg" id="reserveMsg"></p>
     </form>
     <div id="confirmationCard" class="confirmation-card hidden" role="status" aria-live="polite"></div>
@@ -262,6 +283,7 @@
     <div class="offers-inner reveal">
       <p class="eyebrow light">06 · From the owner, to you</p>
       <div id="liveBanner" class="live-banner hidden"></div>
+      <p class="welcome-offers-note hidden" id="welcomeOffersNote" role="status"></p>
       <div id="offersGrid"></div>
     <div class="reveal">
       <p class="eyebrow light">Got a code?</p>

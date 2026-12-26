@@ -199,3 +199,29 @@ html[data-theme="dark"] .pay-badge.paid{background:#2c5f47;color:#fdf8ec}
 .late-tables{display:flex;flex-wrap:wrap;gap:.6rem;margin:.8rem 0}
 .late-tables button{cursor:pointer}
 .late-tables .orig{outline:2px solid var(--green);outline-offset:1px}
+
+/* combined checkout: welcome hint, refund copy, pre-orders, admin settings */
+.welcome-hint{border:1px solid var(--caramel);background:var(--bone-2);border-radius:10px;
+  padding:.75rem 1rem;font-size:.92rem;margin:.8rem 0 0;color:var(--ink-2);line-height:1.5}
+.welcome-hint strong{letter-spacing:.05em}
+.link-btn{background:none;border:0;padding:0;color:var(--green);font-family:var(--sans);
+  font-size:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+.refund-copy{font-size:.86rem;color:var(--muted);line-height:1.5;margin:1rem 0 0}
+.upcoming-preorders{margin:0 0 1.6rem}
+.upcoming-head{font-size:1.45rem;margin:0 0 .2rem}
+.upcoming-preorders .muted{margin:0 0 .9rem}
+.kds-card.preorder-card{border-style:dashed;border-color:var(--caramel)}
+.settings-subhead{font-size:1.05rem;margin:1.2rem 0 .5rem}
+#paymentsPanel .metrics{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+/* discretionary token refund (admin): inline reason + button, audit rows */
+.token-refund-row{display:flex;justify-content:space-between;align-items:center;
+  gap:.8rem 1rem;flex-wrap:wrap;padding:.65rem 0;border-bottom:1px solid var(--line)}
+.token-refund-form{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;min-width:min(320px,100%)}
+.token-refund-form input{flex:1 1 160px;min-width:0;padding:.55rem .8rem;
+  border:1px solid var(--line);border-radius:10px;background:var(--bone);
+  color:var(--ink);font-family:var(--sans)}
+.token-refund-form .btn{white-space:nowrap}
+@media(max-width:420px){
+  .kds-grid{grid-template-columns:minmax(0,1fr)}
+  .bill{padding:1.05rem}
+}

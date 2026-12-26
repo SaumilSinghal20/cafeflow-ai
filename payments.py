@@ -240,6 +240,19 @@ def handle_webhook(conn, payload, event_id):
             "SELECT * FROM payments WHERE gateway_payment_id = ?",
             (gateway_payment_id,)).fetchone()
     if not payment:
+        # Unified checkout (token + pre-order) shares this webhook.
+        state0 = {"payment.captured": "captured",
+                  "payment.authorized": "authorized",
+                  "payment.failed": "failed",
+                  "refund.created": "refunded",
+                  "refund.processed": "refunded"}.get(event_type)
+        if state0:
+            import checkout as checkout_svc
+            hit = checkout_svc.capture_from_webhook(
+                conn, gateway_order_id, gateway_payment_id, state0)
+            if hit:
+                return {"duplicate": False, "event": event_type,
+                        "matched": True, **hit}
         return {"duplicate": False, "event": event_type, "matched": False}
 
     state = {
@@ -271,6 +284,10 @@ def refund_order(conn, order_id, client=None):
     if order["payment_status"] not in PAID_STATUSES:
         raise PaymentError(
             f"Only paid orders can be refunded (status: {order['payment_status']}).")
+    raise PaymentError(
+        "Food payment is non-refundable (QR and pre-order). Only a "
+        "table-only booking token can be refunded, on cancellation "
+        "2+ hours before the slot.")
     payment = conn.execute(
         "SELECT * FROM payments WHERE order_id = ?", (order_id,)).fetchone()
     result = {"order_id": order_id, "amount_paise": order["total_paise"]}

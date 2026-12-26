@@ -70,11 +70,13 @@
     <div class="bill" id="checkout" style="margin-top:1.6rem">
       <h3>Your bill</h3>
       <div id="billLines"><p class="muted">Add something from the menu first.</p></div>
+      <p class="welcome-hint hidden" id="welcomeCouponHint" role="status"></p>
       <form id="couponForm" style="display:flex;gap:.6rem;margin:.8rem 0">
-        <input name="coupon" placeholder="Coupon code (from the owner)" aria-label="Coupon code"
-               style="flex:1;padding:.8rem 1rem;border:1px solid var(--line);border-radius:10px;background:var(--bone);color:var(--ink);font-family:var(--sans)">
+        <input name="coupon" placeholder="Coupon code (one only)" aria-label="Coupon code"
+               style="flex:1;min-width:0;padding:.8rem 1rem;border:1px solid var(--line);border-radius:10px;background:var(--bone);color:var(--ink);font-family:var(--sans);text-transform:uppercase">
         <button class="btn ghost small" type="submit">Apply</button>
       </form>
+      <p class="form-note">One coupon per order — applying another code replaces the first.</p>
       <p class="form-msg" id="couponMsg"></p>
       <div class="pay-choices" role="radiogroup" aria-label="Payment method">
         <button type="button" class="pay-choice selected" data-pay="online_mock" role="radio" aria-checked="true">
@@ -86,6 +88,7 @@
           <small>Cash or card when you leave. Staff confirms your order first.</small>
         </button>
       </div>
+      <p class="refund-copy">Food payment is non-refundable. Cancelling the order does not refund the food payment.</p>
       <button class="btn wide" id="placeOrderBtn" type="button">Place order</button>
       <p class="form-msg" id="orderMsg"></p>
     </div>
