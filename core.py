@@ -74,7 +74,13 @@ CREATE TABLE IF NOT EXISTS reservations (
     hold_expires_at TEXT,
     confirm_code TEXT,
     source_ip TEXT,
-    table_code TEXT
+    table_code TEXT,
+    token_amount_paise INTEGER NOT NULL DEFAULT 0,
+    token_status TEXT NOT NULL DEFAULT 'none',
+    token_payment_id TEXT
+);
+CREATE TABLE IF NOT EXISTS cafe_settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY,
@@ -152,6 +158,9 @@ def init_db(conn):
         ("reservations", "confirm_code", "TEXT"),
         ("reservations", "source_ip", "TEXT"),
         ("reservations", "table_code", "TEXT"),
+        ("reservations", "token_amount_paise", "INTEGER NOT NULL DEFAULT 0"),
+        ("reservations", "token_status", "TEXT NOT NULL DEFAULT 'none'"),
+        ("reservations", "token_payment_id", "TEXT"),
     ]:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
         if col not in cols:
@@ -165,6 +174,32 @@ def today():
 
 def cafe_now():
     return datetime.now(CAFE_TZ)
+
+
+BOOKING_WINDOW_DAYS = 7
+TOKEN_DEFAULTS = {"token_small_paise": "30000", "token_large_paise": "50000",
+                  "token_late_policy": "kept"}  # kept | credit
+
+
+def get_setting(conn, key):
+    try:
+        row = conn.execute("SELECT value FROM cafe_settings WHERE key=?",
+                           (key,)).fetchone()
+    except Exception:
+        row = None
+    return row["value"] if row else TOKEN_DEFAULTS.get(key)
+
+
+def set_setting(conn, key, value):
+    conn.execute("INSERT INTO cafe_settings(key,value) VALUES(?,?) "
+                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (key, str(value)))
+    conn.commit()
+
+
+def token_amount_for(conn, party_size):
+    key = "token_small_paise" if int(party_size) <= 4 else "token_large_paise"
+    return int(get_setting(conn, key))
 
 
 def _now():
@@ -244,7 +279,7 @@ TABLE_CODES = ["W1","W2","W3","C1","C2","S1","S2","S3","G1","B1","B2","B3"]
 def create_reservation(conn, name, phone, res_date, res_time, party_size,
                        source_ip=None, hold_minutes=0, free_party_cap=None,
                        walkin_buffer_fraction=0.0, deposit_paid=False,
-                       table_code=None):
+                       table_code=None, token_amount_paise=0):
     """Create a reservation. Defaults preserve the original demo behaviour
     (instant confirm, full capacity); the Flask API passes the anti-prank
     policy (hold_minutes=10, free_party_cap=6, walkin_buffer_fraction=0.20).
@@ -261,6 +296,9 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         raise ValueError("Date must be YYYY-MM-DD.")
     if d < today():
         raise ValueError("Reservation date cannot be in the past.")
+    if d > today() + timedelta(days=BOOKING_WINDOW_DAYS):
+        raise ValueError("Bookings open 7 days ahead. Please pick a date "
+                         "within the next 7 days.")
     if d == today() and res_time <= cafe_now().strftime("%H:%M"):
         raise ValueError("That time has already passed today. Please pick a later slot.")
     table_code = (table_code or "").strip().upper() or None
@@ -329,6 +367,12 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
     customer_id = upsert_customer(conn, name, phone)
     seed = f"{phone}|{res_date}|{res_time}|{_now()}|{__import__('secrets').token_hex(6)}"
     code = "BB-" + hashlib.sha256(seed.encode()).hexdigest()[:6].upper()
+    token_amount_paise = int(token_amount_paise or 0)
+    token_status = "none"
+    if token_amount_paise > 0:
+        token_status = "paid" if deposit_paid else "pending"
+        if not deposit_paid and not hold_minutes:
+            hold_minutes = HOLD_MINUTES  # hold table while token is paid
     status = "hold" if hold_minutes else "confirmed"
     hold_expires = None
     confirm_code = None
@@ -341,10 +385,11 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         """INSERT INTO reservations
            (customer_id, name, phone, date, time, party_size, status,
             confirmation_code, created_at, hold_expires_at, confirm_code, source_ip,
-            table_code)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            table_code, token_amount_paise, token_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (customer_id, name, phone, res_date, res_time, party_size, status,
-         code, _now(), hold_expires, confirm_code, source_ip, table_code),
+         code, _now(), hold_expires, confirm_code, source_ip, table_code,
+         token_amount_paise, token_status),
     )
     if hold_minutes:
         # Routed through messaging provider (mock log in demo; WhatsApp
@@ -357,12 +402,54 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
     conn.commit()
     result = {"id": cur.lastrowid, "confirmation_code": code, "date": res_date,
               "time": res_time, "party_size": party_size, "status": status,
-              "table_code": table_code}
+              "table_code": table_code,
+              "token_amount_paise": token_amount_paise,
+              "token_status": token_status,
+              "token_required": token_status == "pending"}
     if hold_minutes:
         result["hold_expires_at"] = hold_expires
         result["demo_confirm_code"] = confirm_code  # DEMO ONLY, see above
         result["confirm_within_minutes"] = hold_minutes
     return result
+
+
+def pay_reservation_token(conn, reservation_id, payment_id=None):
+    """Token paid -> hold confirms. Mock or Razorpay-verified upstream."""
+    expire_stale_holds(conn)
+    row = conn.execute("SELECT * FROM reservations WHERE id=?",
+                       (reservation_id,)).fetchone()
+    if not row:
+        raise ValueError("Reservation not found.")
+    if row["token_status"] == "paid" and row["status"] == "confirmed":
+        return {"id": row["id"], "status": "confirmed",
+                "confirmation_code": row["confirmation_code"],
+                "token_status": "paid",
+                "token_amount_paise": row["token_amount_paise"]}
+    if row["status"] != "hold" or row["token_status"] != "pending":
+        raise ValueError("This reservation is not awaiting a token payment "
+                         "(the hold may have expired). Please book again.")
+    conn.execute("""UPDATE reservations SET status='confirmed',
+                    token_status='paid', token_payment_id=? WHERE id=?""",
+                 (payment_id, reservation_id))
+    conn.commit()
+    return {"id": reservation_id, "status": "confirmed",
+            "confirmation_code": row["confirmation_code"],
+            "date": row["date"], "time": row["time"],
+            "party_size": row["party_size"], "table_code": row["table_code"],
+            "token_status": "paid",
+            "token_amount_paise": row["token_amount_paise"]}
+
+
+def cancel_reservation_policy(conn, row):
+    """Returns (token_status_after, refund_due). Free cancel >=2h before
+    slot refunds token; late/no-show keeps it or cafe credit per setting."""
+    if not row["token_amount_paise"] or row["token_status"] != "paid":
+        return row["token_status"], False
+    slot = datetime.fromisoformat(f"{row['date']}T{row['time']}:00")
+    if cafe_now().replace(tzinfo=None) <= slot - timedelta(hours=2):
+        return "refunded", True
+    return ("credit" if get_setting(conn, "token_late_policy") == "credit"
+            else "kept"), False
 
 
 def confirm_reservation(conn, reservation_id, confirm_code):
@@ -766,7 +853,7 @@ def owner_metrics(conn):
 
 def recent_reservations(conn, n=5):
     rows = conn.execute(
-        """SELECT id, name, phone, date, time, party_size, status, confirmation_code
+        """SELECT id, name, phone, date, time, party_size, status, confirmation_code, table_code, token_amount_paise, token_status
            FROM reservations ORDER BY created_at DESC, id DESC LIMIT ?""",
         (int(n),),
     ).fetchall()

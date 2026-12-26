@@ -23,19 +23,19 @@ class CafeFlowTests(unittest.TestCase):
 
     # ---------------------------------------------------------- reservations
     def test_reservation_success_and_confirmation_code(self):
-        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        tomorrow = (core.today() + timedelta(days=1)).isoformat()
         r = core.create_reservation(self.conn, "Test User", "9111111111", tomorrow, "19:00", 4)
         self.assertTrue(r["confirmation_code"].startswith("BB-"))
         self.assertEqual(r["status"], "confirmed")
 
     def test_reservation_double_booking_prevention(self):
-        # +30 days is beyond the seeded reservation range (+14), so slot is empty.
-        tomorrow = (date.today() + timedelta(days=30)).isoformat()
+        # Within 7-day window; 15:00 slot is empty in seed data.
+        tomorrow = (core.today() + timedelta(days=6)).isoformat()
         # Fill the slot: 40 covers capacity.
-        core.create_reservation(self.conn, "A", "9100000001", tomorrow, "20:00", 20)
-        core.create_reservation(self.conn, "B", "9100000002", tomorrow, "20:00", 20)
+        core.create_reservation(self.conn, "A", "9100000001", tomorrow, "15:00", 20)
+        core.create_reservation(self.conn, "B", "9100000002", tomorrow, "15:00", 20)
         with self.assertRaises(core.SlotFullError):
-            core.create_reservation(self.conn, "C", "9100000003", tomorrow, "20:00", 1)
+            core.create_reservation(self.conn, "C", "9100000003", tomorrow, "15:00", 1)
         # A different slot still works.
         r = core.create_reservation(self.conn, "C", "9100000003", tomorrow, "21:00", 2)
         self.assertEqual(r["status"], "confirmed")

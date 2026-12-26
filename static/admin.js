@@ -43,6 +43,7 @@ async function loadDashboard() {
       $("#inactiveList").innerHTML = `<p class="muted">${inactive.total} customers inactive 45+ days. Longest inactive:</p>` + table(inactive.customers);
     } catch { /* owner-only panel */ }
   }
+  loadTokenSettings();
   loadOrdersPanel();
   loadQrPanel();
   loadSuspiciousPanel();
@@ -326,3 +327,24 @@ loadDashboard = async function () {
   await _loadDashboard();
   loadStaffPanel(); loadThemePanel(); loadDeadHours();
 };
+
+async function loadTokenSettings() {
+  const form = $("#tokenSettingsForm"); if (!form || staffRole !== "owner") return;
+  try {
+    const s = await api("/api/owner/settings");
+    form.token_small.value = s.token_small_paise / 100;
+    form.token_large.value = s.token_large_paise / 100;
+    form.token_late_policy.value = s.token_late_policy;
+  } catch { /* owner only */ }
+}
+$("#tokenSettingsForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  try {
+    await post("/api/owner/settings", {
+      token_small_paise: Math.round(Number(f.token_small) * 100),
+      token_large_paise: Math.round(Number(f.token_large) * 100),
+      token_late_policy: f.token_late_policy });
+    $("#tokenSettingsMsg").textContent = "Token policy saved.";
+  } catch (err) { $("#tokenSettingsMsg").textContent = err.message; }
+});

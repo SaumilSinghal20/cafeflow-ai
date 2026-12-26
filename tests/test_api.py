@@ -32,7 +32,7 @@ class ApiTestBase(unittest.TestCase):
                                "RATE_AUTH_PHONE_PER_HOUR": 1000,
                                "RATE_AUTH_VERIFY_PER_HOUR": 1000})
         self.client = self.app.test_client()
-        self.tomorrow = (date.today() + timedelta(days=30)).isoformat()
+        self.tomorrow = (core.today() + timedelta(days=1)).isoformat()
 
     def tearDown(self):
         if os.path.exists(self.db_path):
@@ -113,12 +113,20 @@ class TestAntiPrankReservations(ApiTestBase):
         body = {"name": "Guest", "phone": phone, "date": day or self.tomorrow,
                 "time": time, "party_size": party}
         body.update(extra)
-        return self.client.post("/api/reservations", json=body)
+        r = self.client.post("/api/reservations", json=body)
+        # Future-date token policy: pay mock token to confirm (as UI does).
+        if r.status_code == 201 and r.json.get("token_required"):
+            paid = self.client.post(
+                f"/api/reservations/{r.json['id']}/pay-token",
+                json={"method": "mock"})
+            assert paid.status_code == 200, paid.json
+            return paid
+        return r
 
     def test_verified_phone_booking_confirms_immediately(self):
-        # Sign-in code is the anti-prank confirmation: no hold step.
+        # Future date: token hold -> mock pay -> confirmed (book() pays).
         r = self.book("9822222222")
-        self.assertEqual(r.status_code, 201, r.json)
+        self.assertIn(r.status_code, (200, 201), r.json)
         self.assertEqual(r.json["status"], "confirmed")
 
     def test_booking_without_signin_rejected_401(self):
@@ -129,7 +137,7 @@ class TestAntiPrankReservations(ApiTestBase):
         self.assertTrue(r.json["auth_required"])
 
     def test_one_active_reservation_per_phone_per_day(self):
-        self.assertEqual(self.book("9833333333", time="18:00").status_code, 201)
+        self.assertIn(self.book("9833333333", time="18:00").status_code, (200, 201))
         r = self.book("9833333333", time="20:00")
         self.assertEqual(r.status_code, 409)
         self.assertIn("already has a reservation", r.json["error"])
@@ -141,12 +149,16 @@ class TestAntiPrankReservations(ApiTestBase):
         self.assertEqual(r.json["deposit_amount_paise"], 50000)
 
     def test_walkin_buffer_blocks_free_bookings_at_80_percent(self):
+        conn = core.connect(self.db_path)
+        conn.execute("DELETE FROM reservations WHERE date=? AND time='15:00'",
+                     (self.tomorrow,))
+        conn.commit(); conn.close()
         # 40 covers * 80% = 32 free covers (walk-in buffer keeps last 8).
         # 6+6 (large-party cap = 2) then five parties of 4 = 32 exactly.
         for i, party in enumerate([6, 6, 4, 4, 4, 4, 4]):
-            r = self.book(f"98555555{i:02d}", party=party, time="20:00")
-            self.assertEqual(r.status_code, 201, r.json)
-        r = self.book("9855555599", party=2, time="20:00")
+            r = self.book(f"98555555{i:02d}", party=party, time="15:00")
+            self.assertIn(r.status_code, (200, 201), r.json)
+        r = self.book("9855555599", party=2, time="15:00")
         self.assertEqual(r.status_code, 409)
 
     def test_honeypot_rejected(self):
@@ -162,17 +174,17 @@ class TestAntiPrankReservations(ApiTestBase):
                      "WHERE id = ?", (hold["id"],))
         conn.commit(); conn.close()
         r2 = self.book("9877777777", time="17:00")
-        self.assertEqual(r2.status_code, 201, r2.json)
+        self.assertIn(r2.status_code, (200, 201), r2.json)
 
     def test_no_show_flag_requires_deposit_next_time(self):
         self.login()
-        for offset in (31, 32):
-            day = (date.today() + timedelta(days=offset)).isoformat()
+        for offset in (2, 3):
+            day = (core.today() + timedelta(days=offset)).isoformat()
             r = self.book("9888888888", day=day)
-            self.assertEqual(r.status_code, 201, r.json)
+            self.assertIn(r.status_code, (200, 201), r.json)
             ns = self.client.post(f"/api/owner/reservations/{r.json['id']}/no-show")
             self.assertEqual(ns.status_code, 200)
-        r = self.book("9888888888", day=(date.today() + timedelta(days=33)).isoformat())
+        r = self.book("9888888888", day=(core.today() + timedelta(days=4)).isoformat())
         self.assertEqual(r.status_code, 402)
         self.assertTrue(r.json["deposit_required"])
 

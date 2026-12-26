@@ -148,7 +148,7 @@ def customer_profile(conn, customer_id):
 def my_reservations(conn, customer_id, phone):
     core.expire_stale_holds(conn)
     rows = conn.execute(
-        """SELECT id, date, time, party_size, status, confirmation_code, created_at
+        """SELECT id, date, time, party_size, status, confirmation_code, created_at, table_code, token_amount_paise, token_status
            FROM reservations WHERE customer_id = ? OR phone = ?
            ORDER BY date DESC, time DESC LIMIT 30""",
         (customer_id, phone)).fetchall()
@@ -163,10 +163,14 @@ def cancel_my_reservation(conn, customer_id, phone, reservation_id):
         raise AuthError("Reservation not found.")
     if row["status"] not in ("confirmed", "hold"):
         raise AuthError(f"This reservation is already {row['status']}.")
-    conn.execute("UPDATE reservations SET status = 'cancelled' WHERE id = ?",
-                 (reservation_id,))
+    token_status, refund_due = core.cancel_reservation_policy(conn, row)
+    conn.execute("""UPDATE reservations SET status='cancelled',
+                    token_status=? WHERE id=?""", (token_status, reservation_id))
     conn.commit()
-    return {"id": reservation_id, "status": "cancelled"}
+    return {"id": reservation_id, "status": "cancelled",
+            "token_status": token_status,
+            "token_amount_paise": row["token_amount_paise"],
+            "refund_due": refund_due}
 
 
 def my_orders(conn, customer_id, phone):

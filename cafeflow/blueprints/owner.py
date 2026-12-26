@@ -50,6 +50,32 @@ def metrics():
     return jsonify(core.owner_metrics(get_db()))
 
 
+@bp.get("/settings")
+@owner_required
+def get_settings():
+    db = get_db()
+    return jsonify({"token_small_paise": int(core.get_setting(db, "token_small_paise")),
+                    "token_large_paise": int(core.get_setting(db, "token_large_paise")),
+                    "token_late_policy": core.get_setting(db, "token_late_policy")})
+
+
+@bp.post("/settings")
+@owner_required
+def post_settings():
+    from ..errors import json_body
+    data = json_body(request)
+    db = get_db()
+    for key in ("token_small_paise", "token_large_paise"):
+        if key in data:
+            val = int(data[key])
+            if val < 0 or val > 1000000:
+                return error("Token amount out of range.", 400)
+            core.set_setting(db, key, val)
+    if data.get("token_late_policy") in ("kept", "credit"):
+        core.set_setting(db, "token_late_policy", data["token_late_policy"])
+    return get_settings()
+
+
 @bp.get("/reservations")
 @OPS
 def reservations():

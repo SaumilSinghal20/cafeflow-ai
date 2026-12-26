@@ -2,7 +2,7 @@
 stdlib server: same paths, JSON shapes and status codes."""
 import os
 import time
-from datetime import date
+from datetime import date, timedelta
 
 from flask import Blueprint, current_app, jsonify, request, send_from_directory
 
@@ -58,8 +58,13 @@ def health():
 
 @bp.get("/api/cafe")
 def cafe():
+    db = get_db()
     return jsonify({"cafe": core.CAFE_INFO, "menu": core.MENU,
-                    "offers": core.list_public_offers(get_db()),
+                    "booking_policy": {
+                        "window_days": core.BOOKING_WINDOW_DAYS,
+                        "token_small_paise": int(core.get_setting(db, "token_small_paise")),
+                        "token_large_paise": int(core.get_setting(db, "token_large_paise"))},
+                    "offers": core.list_public_offers(db),
                     "time_slots": core.TIME_SLOTS})
 
 
@@ -77,6 +82,13 @@ def offers():
 @bp.get("/api/availability")
 def availability():
     d = request.args.get("date") or core.today().isoformat()
+    try:
+        dd = date.fromisoformat(d)
+    except ValueError:
+        return error("Date must be YYYY-MM-DD.", 400)
+    if dd > core.today() + timedelta(days=core.BOOKING_WINDOW_DAYS):
+        return error("Bookings open 7 days ahead. Please pick a date "
+                     "within the next 7 days.", 400)
     table = request.args.get("table")
     return jsonify({"date": d, "table": table,
                     "slots": core.slot_availability(get_db(), d, table),
@@ -113,7 +125,15 @@ def create_reservation():
 
     cfg = current_app.config
     # Peak deposit rule (config-gated; off in demo): weekend evening 5+ guests.
-    deposit_paid = bool(data.get("deposit_paid"))
+    deposit_paid = False  # never trust client claim; token paid via pay-token
+    token_amount = 0
+    try:
+        _d = date.fromisoformat(str(data.get("date")))
+        if _d > core.today():
+            token_amount = core.token_amount_for(
+                get_db(), int(data.get("party_size") or 2))
+    except (TypeError, ValueError):
+        pass
     if cfg["PEAK_DEPOSIT_ENABLED"] and not deposit_paid:
         try:
             d = date.fromisoformat(str(data.get("date")))
@@ -135,6 +155,7 @@ def create_reservation():
             walkin_buffer_fraction=cfg["WALKIN_BUFFER_FRACTION"],
             deposit_paid=deposit_paid,
             table_code=data.get("table_code"),
+            token_amount_paise=token_amount,
         )
         return jsonify(r), 201
     except core.SlotFullError as e:
@@ -145,6 +166,53 @@ def create_reservation():
         return error(str(e), 402, deposit_required=True,
                      deposit_amount_paise=e.deposit_amount_paise)
     except (ValueError, TypeError) as e:
+        return error(str(e), 400)
+
+
+@bp.post("/api/reservations/<int:reservation_id>/pay-token")
+def pay_token(reservation_id):
+    """Future-date token: Razorpay when keys set, labelled mock otherwise.
+    Body: {method: "mock"} or {razorpay_order_id, razorpay_payment_id,
+    razorpay_signature} or {action: "create_order"}."""
+    from flask import session as flask_session
+    if not flask_session.get("customer_id"):
+        return error("Please sign in with your phone first.", 401,
+                     auth_required=True)
+    import payments as pay_svc
+    data = json_body(request)
+    db = get_db()
+    row = db.execute("SELECT * FROM reservations WHERE id=?",
+                     (reservation_id,)).fetchone()
+    if not row or row["phone"] != flask_session.get("customer_phone"):
+        return error("Reservation not found.", 404)
+    settings = pay_svc.settings_from_config(current_app.config)
+    if data.get("action") == "create_order":
+        if not pay_svc.is_enabled(settings):
+            return jsonify({"mock": True,
+                            "amount_paise": row["token_amount_paise"]})
+        client = pay_svc.client_from_settings(settings)
+        try:
+            order = client.create_order(row["token_amount_paise"],
+                                        f"token-{reservation_id}")
+        except pay_svc.PaymentError as e:
+            return error(str(e), 502)
+        return jsonify({"mock": False, "key_id": settings["key_id"],
+                        "razorpay_order_id": order["id"],
+                        "amount_paise": row["token_amount_paise"]})
+    payment_id = None
+    if pay_svc.is_enabled(settings):
+        if not pay_svc.verify_checkout_signature(
+                data.get("razorpay_order_id"), data.get("razorpay_payment_id"),
+                data.get("razorpay_signature"), settings["key_secret"]):
+            return error("Payment verification failed.", 400)
+        payment_id = data.get("razorpay_payment_id")
+    elif data.get("method") != "mock":
+        return error("Demo payment: send method=mock.", 400)
+    else:
+        payment_id = f"mock-token-{reservation_id}"
+    try:
+        return jsonify(core.pay_reservation_token(db, reservation_id, payment_id))
+    except ValueError as e:
         return error(str(e), 400)
 
 

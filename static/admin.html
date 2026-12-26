@@ -112,6 +112,19 @@
         </form>
       </div>
 
+      <div class="card" data-owner-only>
+        <h3>Booking token policy</h3>
+        <p class="muted">Same-day booking free. Future dates (up to 7 days ahead) need a token, adjusted in the bill. Free cancellation up to 2 hours before.</p>
+        <form id="tokenSettingsForm">
+          <label>Token 1–4 guests (₹) <input name="token_small" type="number" min="0" step="50"></label>
+          <label>Token 5+ guests (₹) <input name="token_large" type="number" min="0" step="50"></label>
+          <label>Late cancel / no-show
+            <select name="token_late_policy"><option value="kept">Token kept</option><option value="credit">Cafe credit</option></select></label>
+          <button class="btn" type="submit">Save token policy</button>
+          <p class="form-msg" id="tokenSettingsMsg"></p>
+        </form>
+      </div>
+
       <div class="card">
         <h3>Ask your cafe anything</h3>
         <form id="askForm" class="ask-row">

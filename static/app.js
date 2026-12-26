@@ -278,10 +278,47 @@ async function loadCafe() {
   const dateInput = document.querySelector('#reserveForm input[name="date"]');
   // Cafe time (IST), not UTC: at 3 AM IST the UTC date is still yesterday,
   // which let people pick a past date. en-CA gives YYYY-MM-DD.
+  window._bookingPolicy = data.booking_policy || { window_days: 7, token_small_paise: 30000, token_large_paise: 50000 };
   dateInput.value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   dateInput.min = dateInput.value;
+  const maxD = new Date(dateInput.value + "T12:00:00");
+  maxD.setDate(maxD.getDate() + window._bookingPolicy.window_days);
+  dateInput.max = maxD.toLocaleDateString("en-CA");
+  updatePolicyNote();
   loadAvailability(dateInput.value);
-  dateInput.addEventListener("change", () => loadAvailability(dateInput.value));
+  dateInput.addEventListener("change", () => { updatePolicyNote(); loadAvailability(dateInput.value); });
+  document.querySelector('#reserveForm input[name="party_size"]')
+    .addEventListener("input", updatePolicyNote);
+}
+function loadRazorpayCheckout(created, onPaid) {
+  return new Promise((resolve, reject) => {
+    const open = () => {
+      const rz = new Razorpay({ key: created.key_id, amount: created.amount_paise,
+        currency: "INR", order_id: created.razorpay_order_id, name: "Brew & Bean",
+        description: "Reservation token (adjusted in bill)",
+        handler: async (resp) => { try { await onPaid(resp); resolve(); } catch(e){ reject(e); } },
+        modal: { ondismiss: () => reject(new Error("Payment cancelled — table still held for a few minutes.")) } });
+      rz.open();
+    };
+    if (window.Razorpay) return open();
+    const sc = document.createElement("script");
+    sc.src = "https://checkout.razorpay.com/v1/checkout.js";
+    sc.onload = open; sc.onerror = () => reject(new Error("Could not load payment page."));
+    document.head.appendChild(sc);
+  });
+}
+function updatePolicyNote() {
+  const note = $("#reservePolicyNote"); if (!note) return;
+  const dateInput = document.querySelector('#reserveForm input[name="date"]');
+  const party = Number(document.querySelector('#reserveForm input[name="party_size"]')?.value || 2);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const pol = window._bookingPolicy || { token_small_paise: 30000, token_large_paise: 50000 };
+  if (!dateInput.value || dateInput.value <= today) {
+    note.textContent = "Free booking for today — no token needed.";
+  } else {
+    const amt = (party <= 4 ? pol.token_small_paise : pol.token_large_paise) / 100;
+    note.textContent = `₹${amt} token to confirm this future-date booking — adjusted in your bill. Free cancellation up to 2 hours before.`;
+  }
 }
 function renderOffers(offers) {
   $("#offersGrid").innerHTML = offers.length ? offers.map((o) =>
@@ -376,9 +413,32 @@ $("#reserveForm").addEventListener("submit", async (e) => {
     return;
   }
   try {
-    const r = await post("/api/reservations", f);
+    let r = await post("/api/reservations", f);
+    if (r.token_required) {
+      const amt = r.token_amount_paise / 100;
+      msg($("#reserveMsg"), `Table held for 10 minutes. Pay the ₹${amt} token to confirm — it is adjusted in your bill.`, true);
+      const payBtn = document.createElement("button");
+      payBtn.type = "button"; payBtn.className = "btn"; payBtn.id = "payTokenBtn";
+      payBtn.textContent = `Pay ₹${amt} token (demo payment)`;
+      $("#reserveMsg").after(payBtn);
+      await new Promise((resolve) => payBtn.addEventListener("click", async () => {
+        payBtn.disabled = true; payBtn.textContent = "Paying…";
+        try {
+          const created = await post(`/api/reservations/${r.id}/pay-token`, { action: "create_order" });
+          if (created.mock) {
+            r = await post(`/api/reservations/${r.id}/pay-token`, { method: "mock" });
+          } else {
+            await loadRazorpayCheckout(created, async (resp) => {
+              r = await post(`/api/reservations/${r.id}/pay-token`, resp);
+            });
+          }
+          payBtn.remove(); resolve();
+        } catch (err) { msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
+          payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
+      }, { once: false }));
+    }
     toast("Table reserved — see you soon");
-    msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${humanDate(r.date)} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}.`, true);
+    msg($("#reserveMsg"), `Reserved! Confirmation code ${r.confirmation_code} — ${humanDate(r.date)} at ${r.time} for ${r.party_size}${seatPreference ? ` · ${seatPreference}` : ""}${r.token_amount_paise ? ` · Token ₹${r.token_amount_paise/100} paid, adjusted in your bill` : ""}.`, true);
     loadAvailability(f.date);
   } catch (err) { msg($("#reserveMsg"), err.message, false); }
 });
@@ -655,7 +715,7 @@ async function renderAccount() {
     const { reservations } = await api("/api/auth/customer/reservations");
     $("#myRes").innerHTML = reservations.length ? reservations.map((r) => `
       <div class="account-row"><span><strong>${esc(humanDate(r.date))} · ${esc(r.time)}</strong>
-        <small>${r.party_size} guests · ${esc(r.status)} · ${esc(r.confirmation_code)}</small></span>
+        <small>${r.party_size} guests · ${esc(r.status)} · ${esc(r.confirmation_code)}${r.token_amount_paise ? ` · token ₹${r.token_amount_paise/100} ${esc(r.token_status)}` : ""}</small></span>
         ${["confirmed", "hold"].includes(r.status)
           ? `<button class="btn ghost small" type="button" data-cancel-res="${r.id}">Cancel</button>` : ""}
       </div>`).join("")
