@@ -81,7 +81,7 @@ def locked_retry_after(conn, username, ip, now=None):
 
 
 def record_failure(conn, username, ip, max_failures=5, window_minutes=15,
-                   lockout_minutes=15, now=None):
+                   lockout_minutes=15, now=None, audit_event=True):
     """Count a failure; returns (locked: bool, retry_after_seconds)."""
     now = time.time() if now is None else now
     username, ip = _norm(username), str(ip or "unknown")
@@ -115,19 +115,21 @@ def record_failure(conn, username, ip, max_failures=5, window_minutes=15,
         (username, ip, fail_count, window_start, locked_until,
          lockout_count, core._now()))
     conn.commit()
-    audit(conn, username, ip, "lockout" if locked else "failure",
-          f"locked {int((locked_until - now) // 60)} min" if locked else None,
-          now=now)
+    if audit_event or locked:
+        audit(conn, username, ip, "lockout" if locked else "failure",
+              f"locked {int((locked_until - now) // 60)} min" if locked else None,
+              now=now)
     return locked, (int(locked_until - now) + 1) if locked else 0
 
 
-def record_success(conn, username, ip, now=None):
+def record_success(conn, username, ip, now=None, audit_event=True):
     now = time.time() if now is None else now
     ensure_schema(conn)
     conn.execute("DELETE FROM login_lockouts WHERE username=? AND ip=?",
                  (_norm(username), str(ip or "unknown")))
     conn.commit()
-    audit(conn, username, ip, "success", now=now)
+    if audit_event:
+        audit(conn, username, ip, "success", now=now)
 
 
 def security_status(conn, limit=50, now=None):

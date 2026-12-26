@@ -50,6 +50,9 @@ class Config:
     LOGIN_MAX_FAILURES = int(os.environ.get("CAFEFLOW_LOGIN_MAX_FAILURES", "5"))
     LOGIN_WINDOW_MINUTES = int(os.environ.get("CAFEFLOW_LOGIN_WINDOW_MINUTES", "15"))
     LOGIN_LOCKOUT_MINUTES = int(os.environ.get("CAFEFLOW_LOGIN_LOCKOUT_MINUTES", "15"))
+    # Aggregate per-username cap across IPs (IP-rotation defence).
+    LOGIN_USERNAME_MAX_FAILURES = int(
+        os.environ.get("CAFEFLOW_LOGIN_USERNAME_MAX_FAILURES", "15"))
     STAFF_SESSION_HOURS = float(os.environ.get("CAFEFLOW_STAFF_SESSION_HOURS", "12"))
     # Set CAFEFLOW_COOKIE_SECURE=1 behind HTTPS in production.
     SESSION_COOKIE_SECURE = os.environ.get("CAFEFLOW_COOKIE_SECURE", "0") == "1"

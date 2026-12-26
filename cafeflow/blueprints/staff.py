@@ -32,7 +32,8 @@ def do_staff_login():
     username = str(data.get("username") or "").strip().lower()
     ip = client_ip()
     db = get_db()
-    retry = login_security.locked_retry_after(db, username, ip)
+    retry = max(login_security.locked_retry_after(db, username, ip),
+                login_security.locked_retry_after(db, username, "*"))
     if retry:
         login_security.audit(db, username, ip, "locked_attempt")
         return _lockout_response(retry)
@@ -46,10 +47,19 @@ def do_staff_login():
             max_failures=current_app.config.get("LOGIN_MAX_FAILURES", 5),
             window_minutes=current_app.config.get("LOGIN_WINDOW_MINUTES", 15),
             lockout_minutes=current_app.config.get("LOGIN_LOCKOUT_MINUTES", 15))
-        if locked:
-            return _lockout_response(retry)
+        # Aggregate across IPs so rotating IPs cannot bypass the pair lock.
+        agg_locked, agg_retry = login_security.record_failure(
+            db, username, "*",
+            max_failures=current_app.config.get(
+                "LOGIN_USERNAME_MAX_FAILURES", 15),
+            window_minutes=current_app.config.get("LOGIN_WINDOW_MINUTES", 15),
+            lockout_minutes=current_app.config.get("LOGIN_LOCKOUT_MINUTES", 15),
+            audit_event=False)
+        if locked or agg_locked:
+            return _lockout_response(max(retry, agg_retry))
         return error("Invalid username or password.", 401)
     login_security.record_success(db, username, ip)
+    login_security.record_success(db, username, "*", audit_event=False)
     must_change = (
         not current_app.config.get("DEMO_MODE", True)
         and str(data.get("password") or "")

@@ -182,3 +182,17 @@ class TestOtpLockout(LoginSecurityBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAggregateLockout(LoginSecurityBase):
+    def test_ip_rotation_still_locks_username(self):
+        # Simulate rotating IPs via X-Forwarded-For.
+        codes = []
+        for i in range(15):
+            r = self.client.post(
+                "/api/staff/login",
+                json={"username": "rotating-probe", "password": "bad"},
+                headers={"X-Forwarded-For": f"10.0.0.{i}"})
+            codes.append(r.status_code)
+        self.assertEqual(codes[:14], [401] * 14)
+        self.assertEqual(codes[14], 429)
