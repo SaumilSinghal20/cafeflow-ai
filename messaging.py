@@ -3,7 +3,10 @@
 MockProvider (default): message_log rows only, nothing leaves machine.
 TwilioWhatsAppProvider: Twilio WhatsApp Sandbox (free demo, user-chosen,
 no Facebook) when TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN +
-TWILIO_WHATSAPP_FROM are set. Sandbox recipients must first join the
+TWILIO_WHATSAPP_FROM are set. New trial senders reject Body-only sends
+(error 21654 ContentSid Required); set TWILIO_CONTENT_SID to a template
+with a single {{1}} variable and the body is sent as ContentVariables
+{"1": body} with Body omitted. Sandbox recipients must first join the
 sandbox from their phone; sends are restricted to the demo allowlist
 (WHATSAPP_DEMO_RECIPIENTS / TWILIO_DEMO_RECIPIENTS) — everyone else is
 logged `skipped_demo_guard`, nothing is sent.
@@ -67,6 +70,7 @@ def settings_from_config(config):
         "twilio_account_sid": get("TWILIO_ACCOUNT_SID", "") or "",
         "twilio_auth_token": get("TWILIO_AUTH_TOKEN", "") or "",
         "twilio_whatsapp_from": get("TWILIO_WHATSAPP_FROM", "") or "",
+        "twilio_content_sid": get("TWILIO_CONTENT_SID", "") or "",
     }
 
 
@@ -223,7 +227,7 @@ class TwilioWhatsAppProvider:
     channel = "whatsapp_twilio"
 
     def __init__(self, account_sid, auth_token, whatsapp_from,
-                 transport=None, demo_recipients=None):
+                 transport=None, demo_recipients=None, content_sid=""):
         if not account_sid or not auth_token or not whatsapp_from:
             raise ValueError(
                 "TwilioWhatsAppProvider requires TWILIO_ACCOUNT_SID, "
@@ -235,6 +239,7 @@ class TwilioWhatsAppProvider:
             sender = "whatsapp:" + ("+" + normalize_wa_id(sender)
                                     if not sender.startswith("+") else sender)
         self.whatsapp_from = sender
+        self.content_sid = str(content_sid or "").strip()
         self._transport = transport
         self.demo_recipients = _parse_recipients(demo_recipients or [])
 
@@ -273,8 +278,13 @@ class TwilioWhatsAppProvider:
         if blocked:
             return blocked
         form = {"From": self.whatsapp_from,
-                "To": "whatsapp:+" + normalize_wa_id(phone),
-                "Body": body}
+                "To": "whatsapp:+" + normalize_wa_id(phone)}
+        if self.content_sid:
+            # Trial sender requires a template (21654): {{1}} = body.
+            form["ContentSid"] = self.content_sid
+            form["ContentVariables"] = json.dumps({"1": body})
+        else:
+            form["Body"] = body
         try:
             resp = self._post(form)
             if isinstance(resp, dict) and resp.get("error_code"):
@@ -329,7 +339,8 @@ def get_provider(settings=None):
         return TwilioWhatsAppProvider(
             s["twilio_account_sid"], s["twilio_auth_token"],
             s["twilio_whatsapp_from"], transport=s.get("transport"),
-            demo_recipients=s.get("demo_recipients"))
+            demo_recipients=s.get("demo_recipients"),
+            content_sid=s.get("twilio_content_sid", ""))
     if choice == "twilio":
         return MockProvider()  # requested but creds missing: safe fallback
     if s.get("token") and s.get("phone_number_id"):
@@ -352,6 +363,8 @@ def provider_status(settings=None):
                      "whatsapp_cloud" if cloud else "whatsapp_mock"),
         "cloud_configured": cloud or twilio,
         "twilio_configured": twilio,
+        "twilio_content_template_configured": bool(
+            s.get("twilio_content_sid")),
         "twilio_from_masked": ("…" + sender[-4:]) if len(sender) > 4 else "",
         "phone_number_id_masked": ("…" + pid[-4:]) if len(pid) > 4 else ("set" if pid else ""),
         "otp_template": s.get("otp_template", "cafeflow_otp"),

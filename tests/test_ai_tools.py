@@ -472,6 +472,38 @@ class TestTwilioWhatsApp(AiBase):
         self.assertEqual(r2["status"], "mock_sent")
         conn.close()
 
+    def test_twilio_content_sid_template_mode(self):
+        # 21654: trial sender requires ContentSid; Body must be omitted.
+        conn = core.connect(self.db_path)
+        calls = []
+        def transport(url, form, token):
+            calls.append(form)
+            return {"sid": "SM456", "status": "queued"}
+        s = {**self.SETTINGS, "transport": transport,
+             "twilio_content_sid": "HXtest123"}
+        r = messaging.send_message(conn, "9811111111", "OTP 123456",
+                                   settings=s, kind="otp")
+        self.assertEqual(r["status"], "sent")
+        self.assertEqual(calls[0]["ContentSid"], "HXtest123")
+        self.assertEqual(json.loads(calls[0]["ContentVariables"]),
+                         {"1": "OTP 123456"})
+        self.assertNotIn("Body", calls[0])
+        status = messaging.provider_status(s)
+        self.assertTrue(status["twilio_content_template_configured"])
+        self.assertNotIn("HXtest123", json.dumps(status))
+        # Without ContentSid: Body-only, status flag False.
+        s2 = {**self.SETTINGS, "transport": transport}
+        messaging.send_message(conn, "9811111111", "hi", settings=s2)
+        self.assertEqual(calls[1]["Body"], "hi")
+        self.assertNotIn("ContentSid", calls[1])
+        self.assertFalse(messaging.provider_status(s2)
+                         ["twilio_content_template_configured"])
+        # Env wiring.
+        env = messaging.settings_from_config(
+            {"TWILIO_CONTENT_SID": "HXenv"})
+        self.assertEqual(env["twilio_content_sid"], "HXenv")
+        conn.close()
+
     def test_booking_confirmation_message_logged(self):
         conn = core.connect(self.db_path)
         tomorrow = (core.today() + timedelta(days=1)).isoformat()
