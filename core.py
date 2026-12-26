@@ -86,7 +86,23 @@ CREATE TABLE IF NOT EXISTS reservations (
     checked_in_by TEXT,
     checkin_attempts INTEGER NOT NULL DEFAULT 0,
     checkin_locked_until TEXT,
-    token_credit_order_id INTEGER
+    token_credit_order_id INTEGER,
+    original_table_code TEXT,
+    reallocated_at TEXT,
+    reallocated_by TEXT,
+    late_minutes INTEGER,
+    waitlisted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS reservation_reallocations (
+    id INTEGER PRIMARY KEY,
+    reservation_id INTEGER NOT NULL REFERENCES reservations(id),
+    action TEXT NOT NULL,              -- allotted | waitlisted
+    original_table_code TEXT,
+    new_table_code TEXT,
+    staff_username TEXT NOT NULL,
+    late_minutes INTEGER NOT NULL DEFAULT 0,
+    token_credit_paise INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS cafe_settings (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -179,6 +195,11 @@ def init_db(conn):
         ("reservations", "checkin_attempts", "INTEGER NOT NULL DEFAULT 0"),
         ("reservations", "checkin_locked_until", "TEXT"),
         ("reservations", "token_credit_order_id", "INTEGER"),
+        ("reservations", "original_table_code", "TEXT"),
+        ("reservations", "reallocated_at", "TEXT"),
+        ("reservations", "reallocated_by", "TEXT"),
+        ("reservations", "late_minutes", "INTEGER"),
+        ("reservations", "waitlisted_at", "TEXT"),
         ("message_log", "detail", "TEXT NOT NULL DEFAULT ''"),
     ]:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
@@ -631,6 +652,338 @@ def awaiting_checkins(conn):
            ORDER BY time, id""", (today().isoformat(),)).fetchall()
     return {"date": today().isoformat(),
             "bookings": [dict(r) for r in rows]}
+
+
+# ------------------------------------------------- late-arrival reallocation
+# Guest missed the slot (grace passed / marked no-show / hold expired) but
+# shows up with the booking PIN/QR. Staff verify identity, see tables that
+# are actually free now, and allot the same or another table. Paid token
+# credit carries to the new table+phone and deducts once on the first
+# bill; unpaid guests are seated with no credit. No table free -> waitlist
+# with the credit explicitly preserved, never silently lost.
+TABLE_SEATS = {"W1": 2, "W2": 2, "W3": 2, "C1": 4, "C2": 2,
+               "S1": 1, "S2": 1, "S3": 1, "G1": 6,
+               "B1": 2, "B2": 2, "B3": 2}
+TABLE_ZONES = {"W1": "window", "W2": "window", "W3": "window",
+               "C1": "plant corner", "C2": "lamp corner",
+               "S1": "study counter", "S2": "study counter",
+               "S3": "study counter", "G1": "group table",
+               "B1": "bar", "B2": "bar", "B3": "bar"}
+
+
+def _find_booking(conn, reference, phone):
+    """Resolve ref / QR string / phone to (row, pin_from_qr). Phone lookup
+    prefers today's latest booking so a late guest is found even when the
+    booking was marked no-show or the hold expired."""
+    ref = str(reference or "").strip().upper()
+    pin = None
+    if ref.startswith("CAFEFLOW:"):
+        parts = ref.split(":")
+        if len(parts) == 3:
+            ref, pin = parts[1], parts[2]
+    if ref and ref.replace("+", "").replace(" ", "").isdigit():
+        phone, ref = ref, ""
+    if ref:
+        return conn.execute(
+            "SELECT * FROM reservations WHERE confirmation_code=?",
+            (ref,)).fetchone(), pin
+    if phone:
+        return conn.execute(
+            """SELECT * FROM reservations WHERE phone=?
+               AND date<=? AND status!='cancelled'
+               ORDER BY date DESC, time DESC, id DESC LIMIT 1""",
+            (str(phone).strip(), today().isoformat())).fetchone(), pin
+    return None, pin
+
+
+def _verify_guest_identity(conn, row, pin, phone):
+    """Paid booking: PIN required, wrong PINs count toward the same
+    lockout as check-in. Unpaid booking (no PIN was ever issued): staff
+    must enter the booking phone as well as the reference. Verification
+    alone does not consume the PIN; allotment does."""
+    if row["checkin_pin_hash"]:
+        pin = str(pin or "").strip()
+        if not pin:
+            raise CheckinError("Enter the customer's check-in PIN.")
+        if row["checkin_locked_until"] and row["checkin_locked_until"] > _now():
+            raise CheckinError(
+                "Too many wrong PIN attempts. Locked for a few minutes — "
+                "verify the guest's phone number meanwhile.", 429)
+        if not secrets.compare_digest(
+                _hash_pin(row["checkin_pin_salt"] or "", pin),
+                row["checkin_pin_hash"]):
+            attempts = (row["checkin_attempts"] or 0) + 1
+            locked_until = None
+            if attempts >= CHECKIN_MAX_ATTEMPTS:
+                locked_until = (cafe_now().replace(tzinfo=None) + timedelta(
+                    minutes=CHECKIN_LOCKOUT_MINUTES)).isoformat(
+                        timespec="seconds")
+            conn.execute(
+                """UPDATE reservations SET checkin_attempts=?,
+                   checkin_locked_until=? WHERE id=?""",
+                (attempts, locked_until, row["id"]))
+            conn.commit()
+            if locked_until:
+                raise CheckinError(
+                    "Wrong PIN. Locked for 15 minutes after "
+                    f"{CHECKIN_MAX_ATTEMPTS} wrong attempts.", 429)
+            raise CheckinError(
+                f"Wrong PIN. {CHECKIN_MAX_ATTEMPTS - attempts} attempt(s) "
+                "left before lockout.")
+    else:
+        entered = str(phone or "").strip()
+        if not entered or entered != row["phone"]:
+            raise CheckinError(
+                "This booking has no PIN (no token paid). Enter the "
+                "booking reference and the guest's phone number to verify.")
+
+
+def _token_credit_paise(row):
+    """Credit that can still be honoured: paid, or kept/credit under the
+    late policy. Refunded / pending / none: no credit."""
+    if row["token_amount_paise"] and row["token_status"] in (
+            "paid", "kept", "credit"):
+        return int(row["token_amount_paise"])
+    return 0
+
+
+def _occupied_tables_now(conn, exclude_reservation_id=None):
+    """Tables genuinely unavailable right now: active kitchen orders,
+    checked-in guests, and reservations covering now or starting within
+    45 minutes. The late guest's own booking never blocks itself."""
+    now = cafe_now().replace(tzinfo=None)
+    occupied = {}
+    has_tables = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name='cafe_tables'").fetchone()
+    if has_tables:
+        for r in conn.execute(
+                """SELECT DISTINCT t.label FROM orders o
+                   JOIN cafe_tables t ON t.id=o.table_id
+                   WHERE o.status IN ('placed','accepted','preparing','ready')
+                     AND date(o.placed_at)=?""",
+                (today().isoformat(),)).fetchall():
+            occupied[r["label"]] = "order in progress"
+    for r in conn.execute(
+            """SELECT id, table_code, date, time, status, checkin_status
+               FROM reservations
+               WHERE date=? AND table_code IS NOT NULL
+                 AND (status IN ('confirmed','hold')
+                      OR checkin_status='checked_in')""",
+            (today().isoformat(),)).fetchall():
+        if exclude_reservation_id and r["id"] == exclude_reservation_id:
+            continue
+        if r["checkin_status"] == "checked_in":
+            occupied[r["table_code"]] = "guest checked in"
+            continue
+        slot = datetime.fromisoformat(f"{r['date']}T{r['time']}:00")
+        if slot - timedelta(minutes=45) <= now < slot + timedelta(minutes=60):
+            occupied[r["table_code"]] = f"reserved {r['time']}"
+    return occupied
+
+
+def available_tables_now(conn, party_size, exclude_reservation_id=None,
+                         original_table=None):
+    """Free tables that fit the party, original table first, then the
+    smallest fitting table (keeps big tables for big parties)."""
+    occupied = _occupied_tables_now(conn, exclude_reservation_id)
+    seats, zones = dict(TABLE_SEATS), dict(TABLE_ZONES)
+    if conn.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name='cafe_tables'").fetchone():
+        for r in conn.execute(
+                "SELECT label, zone, seats FROM cafe_tables "
+                "WHERE status='active'").fetchall():
+            seats[r["label"]], zones[r["label"]] = r["seats"], r["zone"]
+    free = [{"table_code": code, "zone": zones.get(code, ""),
+             "seats": seats[code],
+             "is_original": code == original_table}
+            for code in TABLE_CODES
+            if code not in occupied and seats.get(code, 0) >= int(party_size)]
+    free.sort(key=lambda t: (not t["is_original"], t["seats"], t["table_code"]))
+    return free, occupied
+
+
+def _late_booking_payload(conn, row):
+    slot = datetime.fromisoformat(f"{row['date']}T{row['time']}:00")
+    now = cafe_now().replace(tzinfo=None)
+    late_minutes = max(0, int((now - slot).total_seconds() // 60))
+    credit = _token_credit_paise(row)
+    tables, occupied = available_tables_now(
+        conn, row["party_size"], exclude_reservation_id=row["id"],
+        original_table=row["table_code"])
+    return {
+        "id": row["id"], "confirmation_code": row["confirmation_code"],
+        "name": row["name"], "phone": row["phone"],
+        "date": row["date"], "time": row["time"],
+        "party_size": row["party_size"], "status": row["status"],
+        "original_table_code": row["original_table_code"] or row["table_code"],
+        "table_code": row["table_code"],
+        "checkin_status": row["checkin_status"],
+        "token_status": row["token_status"],
+        "token_credit_paise": credit,
+        "late_minutes": late_minutes,
+        "is_late": now > slot + timedelta(minutes=CHECKIN_GRACE_MINUTES),
+        "available_tables": tables,
+        "occupied_tables": occupied,
+        "waitlisted": row["checkin_status"] == "waitlisted",
+    }
+
+
+def lookup_late_guest(conn, reference=None, phone=None, pin=None):
+    """Staff lookup for a late guest. Verifies PIN (paid) or ref+phone
+    (unpaid) without consuming anything; returns booking + free tables."""
+    expire_stale_holds(conn)
+    row, qr_pin = _find_booking(conn, reference, phone)
+    if not row:
+        raise CheckinError("Booking not found. Check the reference or phone.", 404)
+    _verify_guest_identity(conn, row, pin or qr_pin, phone)
+    if row["status"] == "cancelled":
+        raise CheckinError("This booking was cancelled and cannot be "
+                           "seated against it.", 409)
+    if row["checkin_status"] == "redeemed" or row["token_credit_order_id"]:
+        raise CheckinError("This booking's token was already deducted "
+                           "from a bill. It cannot be used again.", 409)
+    slot = datetime.fromisoformat(f"{row['date']}T{row['time']}:00")
+    if cafe_now().replace(tzinfo=None).date() < slot.date():
+        raise CheckinError(
+            f"This booking is for {row['date']} at {row['time']} — not "
+            "today, so there is nothing to reallocate yet.", 409)
+    payload = _late_booking_payload(conn, row)
+    if row["checkin_status"] == "checked_in":
+        payload["already_checked_in"] = True
+        payload["message"] = (
+            f"Already checked in at table {row['table_code']}. "
+            "No reallocation needed.")
+    elif payload["available_tables"]:
+        payload["message"] = (
+            f"Verified. {len(payload['available_tables'])} table(s) free "
+            "now — pick one to allot.")
+    else:
+        payload["message"] = (
+            "Verified, but no table that fits is free right now. "
+            "Add the guest to the waitlist — "
+            + (f"their ₹{payload['token_credit_paise'] // 100} token "
+               "credit stays preserved for today's bill."
+               if payload["token_credit_paise"] else
+               "seat them when a table frees up."))
+    return payload
+
+
+def reallocate_late_guest(conn, reference=None, phone=None, pin=None,
+                          table_code=None, waitlist=False,
+                          staff_username="staff"):
+    """Allot a late guest a table (same or another) or waitlist them.
+    Runs under BEGIN IMMEDIATE with availability re-checked inside the
+    transaction, so two staff cannot allot the same table or spend the
+    token twice. Repeating the same allotment is an idempotent replay;
+    allotting a different table after success is a conflict."""
+    expire_stale_holds(conn)
+    row, qr_pin = _find_booking(conn, reference, phone)
+    if not row:
+        raise CheckinError("Booking not found. Check the reference or phone.", 404)
+    _verify_guest_identity(conn, row, pin or qr_pin, phone)
+    table_code = (table_code or "").strip().upper() or None
+    if table_code and table_code not in TABLE_CODES:
+        raise CheckinError("Unknown table. Pick a table from the list.")
+    if not table_code and not waitlist:
+        raise CheckinError("Pick a table to allot, or add the guest to "
+                           "the waitlist.")
+    conn.commit()  # flush lazy-expiry writes before the write transaction
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute("SELECT * FROM reservations WHERE id=?",
+                           (row["id"],)).fetchone()
+        if row["status"] == "cancelled":
+            raise CheckinError("This booking was cancelled.", 409)
+        if row["checkin_status"] == "redeemed" or row["token_credit_order_id"]:
+            raise CheckinError("This booking's token was already deducted "
+                               "from a bill. It cannot be used again.", 409)
+        slot = datetime.fromisoformat(f"{row['date']}T{row['time']}:00")
+        now = cafe_now().replace(tzinfo=None)
+        if now.date() < slot.date():
+            raise CheckinError("This booking is not for today yet.", 409)
+        late_minutes = max(0, int((now - slot).total_seconds() // 60))
+        credit = _token_credit_paise(row)
+        original = row["original_table_code"] or row["table_code"]
+        if row["checkin_status"] == "checked_in":
+            if table_code and table_code == row["table_code"]:
+                conn.commit()
+                return {**_late_booking_payload(conn, row),
+                        "status": "allotted", "idempotent_replay": True,
+                        "message": f"Already allotted table {table_code}."}
+            raise CheckinError(
+                f"Guest already checked in at table {row['table_code']}. "
+                "The PIN cannot allot a second table.", 409)
+        if waitlist and not table_code:
+            if row["checkin_status"] != "waitlisted":
+                conn.execute(
+                    """UPDATE reservations SET checkin_status='waitlisted',
+                       waitlisted_at=?, original_table_code=?,
+                       late_minutes=? WHERE id=?""",
+                    (_now(), original, late_minutes, row["id"]))
+                conn.execute(
+                    """INSERT INTO reservation_reallocations
+                       (reservation_id, action, original_table_code,
+                        new_table_code, staff_username, late_minutes,
+                        token_credit_paise, created_at)
+                       VALUES (?, 'waitlisted', ?, NULL, ?, ?, ?, ?)""",
+                    (row["id"], original, staff_username, late_minutes,
+                     credit, _now()))
+            conn.commit()
+            row = conn.execute("SELECT * FROM reservations WHERE id=?",
+                               (row["id"],)).fetchone()
+            return {**_late_booking_payload(conn, row),
+                    "status": "waitlisted", "token_preserved": bool(credit),
+                    "message": (
+                        "On the waitlist. "
+                        + (f"₹{credit // 100} token credit is preserved "
+                           "and will deduct from today's first bill once "
+                           "seated; if no table frees up, refund it at "
+                           "the counter." if credit else
+                           "Seat the guest when a table frees up — "
+                           "normal billing, no token to adjust."))}
+        tables, _ = available_tables_now(
+            conn, row["party_size"], exclude_reservation_id=row["id"],
+            original_table=original)
+        if table_code not in [t["table_code"] for t in tables]:
+            raise CheckinError(
+                f"Table {table_code} is not free (or does not fit "
+                f"{row['party_size']} guests) right now. Pick another "
+                "from the available list.", 409)
+        conn.execute(
+            """UPDATE reservations SET status='confirmed', date=?,
+               table_code=?, original_table_code=?, checkin_status='checked_in',
+               checked_in_at=?, checked_in_by=?, checkin_attempts=0,
+               checkin_locked_until=NULL, reallocated_at=?,
+               reallocated_by=?, late_minutes=?, waitlisted_at=NULL,
+               token_status=CASE WHEN ? > 0 THEN 'paid' ELSE token_status END
+               WHERE id=?""",
+            (today().isoformat(), table_code, original, _now(),
+             staff_username, _now(), staff_username, late_minutes,
+             credit, row["id"]))
+        conn.execute(
+            """INSERT INTO reservation_reallocations
+               (reservation_id, action, original_table_code, new_table_code,
+                staff_username, late_minutes, token_credit_paise, created_at)
+               VALUES (?, 'allotted', ?, ?, ?, ?, ?, ?)""",
+            (row["id"], original, table_code, staff_username, late_minutes,
+             credit, _now()))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    row = conn.execute("SELECT * FROM reservations WHERE id=?",
+                       (row["id"],)).fetchone()
+    return {**_late_booking_payload(conn, row), "status": "allotted",
+            "table_code": table_code, "token_credit_paise": credit,
+            "message": (
+                f"Table {table_code} allotted"
+                + (f" (originally {original})" if original != table_code
+                   else "")
+                + (f". ₹{credit // 100} token credit is locked to this "
+                   "table and will be deducted from the first bill."
+                   if credit else
+                   ". No token was paid, so normal billing applies."))}
 
 
 def cancel_reservation_policy(conn, row):

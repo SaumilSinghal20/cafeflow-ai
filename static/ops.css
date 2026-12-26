@@ -190,3 +190,12 @@ html[data-theme="dark"] .pay-badge.paid{background:#2c5f47;color:#fdf8ec}
   padding:.6rem 0;border-top:1px solid var(--line);flex-wrap:wrap}
 .checkin-row small{display:block;color:var(--muted)}
 @media (max-width:720px){.checkin-form{grid-template-columns:1fr}}
+/* late-guest reallocation */
+.late-form{grid-template-columns:1fr 1fr 180px auto}
+@media (max-width:900px){.late-form{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.late-form{grid-template-columns:1fr}}
+.late-booking{border-top:1px solid var(--line);padding:.8rem 0}
+.late-booking small{display:block;color:var(--muted)}
+.late-tables{display:flex;flex-wrap:wrap;gap:.6rem;margin:.8rem 0}
+.late-tables button{cursor:pointer}
+.late-tables .orig{outline:2px solid var(--green);outline-offset:1px}

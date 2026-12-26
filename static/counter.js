@@ -129,6 +129,67 @@ $("#checkinForm").addEventListener("submit", async (e) => {
   } finally { btn.disabled = false; }
 });
 
+/* Late guest: verify -> free tables -> allot / waitlist. PIN stays in
+   this form only and is re-verified server-side on allotment. */
+let lateCreds = null;
+function lateSay(msg, ok) {
+  $("#lateMsg").textContent = msg;
+  $("#lateMsg").className = "form-msg " + (ok ? "ok" : "err");
+}
+function renderLate(d) {
+  const credit = d.token_credit_paise
+    ? `Token credit ${rupees(d.token_credit_paise)} — deducts from the first bill.`
+    : "No token paid — normal billing, nothing to deduct.";
+  const tables = (d.available_tables || []).map((t) => `
+    <button type="button" class="btn ${t.is_original ? "orig" : "ghost"}"
+      data-allot="${esc(t.table_code)}">
+      Allot ${esc(t.table_code)}${t.is_original ? " (their table)" : ""}
+      · ${esc(t.zone)} · seats ${t.seats}</button>`).join("");
+  $("#lateResult").innerHTML = `
+    <div class="late-booking">
+      <strong>${esc(d.name)}</strong> · ${esc(d.confirmation_code)} ·
+      booked ${esc(d.date)} ${esc(d.time)} · ${d.party_size} guest(s) ·
+      original table ${esc(d.original_table_code || "—")} ·
+      ${d.late_minutes} min late
+      <small>${esc(credit)}</small>
+      ${d.already_checked_in ? "" : `
+      <div class="late-tables">${tables ||
+        `<span class="muted">No table that fits is free right now.</span>`}</div>
+      <button type="button" class="btn ghost" data-waitlist="1">
+        Add to waitlist${d.token_credit_paise ? " — keep token credit" : ""}</button>`}
+    </div>`;
+  document.querySelectorAll("[data-allot]").forEach((b) =>
+    b.addEventListener("click", () => lateAllot({ table_code: b.dataset.allot })));
+  document.querySelectorAll("[data-waitlist]").forEach((b) =>
+    b.addEventListener("click", () => lateAllot({ waitlist: true })));
+}
+async function lateAllot(extra) {
+  try {
+    const r = await post("/api/counter/late-guest/reallocate",
+                         { ...lateCreds, ...extra });
+    lateSay(r.message, true);
+    $("#lateResult").innerHTML = "";
+    $("#lateForm").reset();
+    lateCreds = null;
+    loadCheckins();
+  } catch (err) { lateSay(err.message, false); }
+}
+$("#lateForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const btn = e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const d = await post("/api/counter/late-guest/lookup", f);
+    lateCreds = f;
+    lateSay(d.message, true);
+    renderLate(d);
+  } catch (err) {
+    lateSay(err.message, false);
+    $("#lateResult").innerHTML = "";
+  } finally { btn.disabled = false; }
+});
+
 const tryLoad = staffGate(async () => { await loadBoard(); loadCheckins(); });
 tryLoad().catch(() => {});
 setInterval(() => {

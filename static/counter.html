@@ -63,6 +63,22 @@
       <p class="form-msg" id="checkinMsg" role="status"></p>
       <div id="checkinList"></div>
     </section>
+    <section class="checkin-panel" aria-labelledby="lateTitle">
+      <h3 id="lateTitle">Late guest</h3>
+      <p class="muted">Guest missed their slot? Verify the booking PIN/QR (or reference + phone if no token was paid), see tables free right now, and allot the same or another table. A paid token carries over and deducts from the first bill; if nothing is free, waitlist them and the token stays preserved.</p>
+      <form id="lateForm" class="checkin-form late-form">
+        <label>Booking reference or QR code
+          <input name="reference" placeholder="BB-XXXXXX" autocomplete="off" required></label>
+        <label>Phone (needed if no token paid)
+          <input name="phone" inputmode="tel" placeholder="98XXXXXXXX" autocomplete="off"></label>
+        <label>Check-in PIN (if token paid)
+          <input name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                 placeholder="6-digit PIN" autocomplete="one-time-code"></label>
+        <button class="btn" type="submit">Verify &amp; find tables</button>
+      </form>
+      <p class="form-msg" id="lateMsg" role="status"></p>
+      <div id="lateResult"></div>
+    </section>
     <div class="stat-row" id="statRow"></div>
     <h3 style="margin-bottom:1rem">Waiting for payment</h3>
     <div class="kds-grid" id="pendingGrid"></div>

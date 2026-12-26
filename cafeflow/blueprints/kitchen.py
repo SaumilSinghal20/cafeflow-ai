@@ -96,3 +96,35 @@ def check_in():
             staff_username=staff.get("username") or "counter"))
     except core.CheckinError as e:
         return error(str(e), e.status)
+
+
+@bp.post("/api/counter/late-guest/lookup")
+@COUNTER
+def late_guest_lookup():
+    """Late guest lookup: verify PIN (paid) or ref+phone (unpaid), return
+    booking details + tables actually free now. Consumes nothing."""
+    data = json_body(request)
+    try:
+        return jsonify(core.lookup_late_guest(
+            get_db(), reference=data.get("reference"),
+            phone=data.get("phone"), pin=data.get("pin")))
+    except core.CheckinError as e:
+        return error(str(e), e.status)
+
+
+@bp.post("/api/counter/late-guest/reallocate")
+@COUNTER
+def late_guest_reallocate():
+    """Allot a late guest the same/another free table (token credit
+    carries, deducted once) or waitlist them with credit preserved."""
+    data = json_body(request)
+    staff = current_staff() or {}
+    try:
+        return jsonify(core.reallocate_late_guest(
+            get_db(), reference=data.get("reference"),
+            phone=data.get("phone"), pin=data.get("pin"),
+            table_code=data.get("table_code"),
+            waitlist=bool(data.get("waitlist")),
+            staff_username=staff.get("username") or "counter"))
+    except core.CheckinError as e:
+        return error(str(e), e.status)

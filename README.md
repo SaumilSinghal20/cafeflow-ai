@@ -38,7 +38,10 @@ demo instead):
 - **Kitchen** (`/kitchen`) — KDS board, age timers, payment badges,
   Accept → Preparing → Ready → Served
 - **Counter** (`/counter`) — cash-pending orders, mark received, receipt,
-  verified guest check-in (booking reference/phone + one-time PIN)
+  verified guest check-in (booking reference/phone + one-time PIN),
+  late-guest reallocation (missed slot + PIN/QR → staff allot same/another
+  free table, token credit carries; unpaid guests seated with no credit;
+  no table free → waitlist with credit preserved)
 - **Owner admin** (`/admin`) — metrics, natural-language prompt box over
   live data (safe fixed queries, shows the query it ran), offer-banner
   generator, inactive-customer win-back, Dead-Hours Filler, festival
@@ -93,7 +96,15 @@ and a prankster can't lock the whole floor for free. Layers:
   bill ("Booking token adjusted −₹300"). Someone else sitting at the
   table without the PIN gets no deduction; the PIN dies after one use,
   wrong PINs lock check-in after 5 attempts, and expired/no-show
-  bookings (30-minute grace) cannot check in.
+  bookings (30-minute grace) cannot check in normally — instead staff
+  use the late-guest flow: PIN/QR verification (reference + phone when
+  no token was paid), real-time free-table list with capacity fit, and
+  allotment inside a write transaction (availability re-checked, double
+  allotment/redemption impossible, same-table retry idempotent, audit
+  row with original/new table, staff and late minutes). The token
+  credit locks to the new table+phone; if no table is free the guest is
+  waitlisted with the credit explicitly preserved for that day's bill
+  or a counter refund, never silently lost.
 - **Anti-prank** — verified phone required, one active reservation per
   phone per day, free tier capped at 6 guests and 80% of slot capacity
   (walk-in buffer), rate limits, honeypot, no-show flagging, owner
@@ -108,7 +119,7 @@ and a prankster can't lock the whole floor for free. Layers:
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python seed.py --force    # 10,000 synthetic customers
 .venv/bin/python app.py --port 8000 # http://127.0.0.1:8000
-.venv/bin/python -m unittest discover -s tests   # 116 tests
+.venv/bin/python -m unittest discover -s tests   # 122 tests
 ```
 
 Demo staff logins (fictional; env-overridable, change before real use):
