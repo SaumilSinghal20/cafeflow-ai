@@ -59,13 +59,36 @@ class TestTokenPolicy(ApiTestBase):
 
     def test_hold_expiry_releases_and_blocks_payment(self):
         r = self.book_raw("9810000006", self.tomorrow)
+        self.assertEqual(r.status_code, 201, r.json)
+        self.assertEqual(r.json["status"], "hold")
         rid = r.json["id"]
+        # While held, W2 19:00 tomorrow is taken.
+        avail = self.client.get(f"/api/availability?date={self.tomorrow}").json
+        slot = next(x for x in avail["slots"] if x["time"] == "19:00")
+        self.assertIn("W2", slot["taken_tables"])
+        # Let the hold timer run out.
         conn = core.connect(self.db_path)
         conn.execute("UPDATE reservations SET hold_expires_at='2000-01-01T00:00:00' WHERE id=?", (rid,))
         conn.commit(); conn.close()
+        # Pay button path: payment on expired hold is rejected.
         paid = self.client.post(f"/api/reservations/{rid}/pay-token",
                                 json={"method": "mock"})
         self.assertEqual(paid.status_code, 400)
+        self.assertIn("expired", paid.json["error"].lower())
+        # Table released: slot free again, status expired in DB.
+        avail = self.client.get(f"/api/availability?date={self.tomorrow}").json
+        slot = next(x for x in avail["slots"] if x["time"] == "19:00")
+        self.assertNotIn("W2", slot["taken_tables"])
+        conn = core.connect(self.db_path)
+        row = conn.execute("SELECT status FROM reservations WHERE id=?",
+                           (rid,)).fetchone()
+        conn.close()
+        self.assertEqual(row["status"], "expired")
+        # Another guest can now book the same table/slot.
+        r2 = self.book_raw("9810000016", self.tomorrow)
+        self.assertEqual(r2.status_code, 201, r2.json)
+        self.assertEqual(r2.json["status"], "hold")
+        self.assertTrue(r2.json["token_required"])
 
     def test_cancel_future_refunds_token(self):
         r = self.book_raw("9810000007", self.tomorrow)

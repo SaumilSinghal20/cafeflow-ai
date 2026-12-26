@@ -474,14 +474,13 @@ function showPendingCard(r, seatPreference) {
     <p class="eyebrow">Table held</p>
     <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
     <div class="confirmation-facts">
-      <div><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
+      <div class="fact-full"><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
       <div><span>Time</span><strong>${esc(r.time)}</strong></div>
       <div><span>Guests</span><strong>${esc(r.party_size)}</strong></div>
-      <div><span>Booking reference</span><strong>${esc(r.confirmation_code)}</strong></div>
+      <div><span>Hold reference</span><strong>${esc(r.confirmation_code)}</strong></div>
       <div><span>Token</span><strong>₹${r.token_amount_paise/100} pending</strong></div>
-      <div><span>Hold</span><strong data-hold-countdown>Held for 10:00</strong></div>
     </div>
-    <p class="muted">Pay the token to confirm — the table is released when the timer ends.</p>`;
+    <p class="not-confirmed">Not confirmed until paid — check the details above, then pay below. The table is released when the timer ends.</p>`;
   card.classList.remove("hidden");
 }
 function showExpiredCard(r) {
@@ -506,7 +505,7 @@ function showConfirmation(r, seatPreference) {
     <p class="eyebrow">Table reserved</p>
     <h3>${esc(seatPreference || ("Table " + (r.table_code || "")))}</h3>
     <div class="confirmation-facts">
-      <div><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
+      <div class="fact-full"><span>Date</span><strong>${esc(dateLabel(r.date))}</strong></div>
       <div><span>Time</span><strong>${esc(r.time)}</strong></div>
       <div><span>Guests</span><strong>${esc(r.party_size)}</strong></div>
       <div><span>Booking reference</span><strong>${esc(r.confirmation_code)}</strong></div>
@@ -582,11 +581,11 @@ $("#reserveForm").addEventListener("submit", async (e) => {
       payBtn.type = "button"; payBtn.className = "btn"; payBtn.id = "payTokenBtn";
       payBtn.textContent = `Pay ₹${amt} token (demo payment)`;
       step.appendChild(payBtn);
-      $("#reserveMsg").after(step);
       const submitBtn = $("#reserveForm button[type=submit]");
       submitBtn.disabled = true; submitBtn.style.display = "none";
       showPendingCard(r, seatPreference);
-      payBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+      $("#confirmationCard").after(step);
+      $("#confirmationCard").scrollIntoView({ behavior: "smooth", block: "start" });
       const restoreSubmit = () => {
         submitBtn.disabled = false; submitBtn.style.display = "";
         submitBtn.textContent = "Confirm reservation";
@@ -611,7 +610,12 @@ $("#reserveForm").addEventListener("submit", async (e) => {
             }
             stopCountdown(); step.remove(); restoreSubmit();
             resolve("paid");
-          } catch (err) { msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
+          } catch (err) {
+            if (/expired|book again/i.test(err.message)) {
+              stopCountdown(); step.remove(); restoreSubmit();
+              showExpiredCard(r); loadAvailability(f.date); resolve("expired"); return;
+            }
+            msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
             payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
         });
       });
@@ -1009,6 +1013,15 @@ refreshCustomer();
   }, { threshold: 0.12 });
   ["floor", "reserve"].forEach((id) => { const el = document.getElementById(id);
     if (el) io.observe(el); });
+  // Hide while scrolling down (reading), reveal on scroll up.
+  let lastY = window.scrollY;
+  window.addEventListener("scroll", () => {
+    const y = window.scrollY, dy = y - lastY;
+    if (Math.abs(dy) > 8) {
+      btn.classList.toggle("scroll-hidden", dy > 0 && y > 400);
+      lastY = y;
+    }
+  }, { passive: true });
 })();
 (function initFloorZoom() {
   const svg = $("#floorPlan"), wrap = document.querySelector(".floor-wrap"),

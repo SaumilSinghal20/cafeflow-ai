@@ -753,3 +753,16 @@ img{background:#2b2118}
 .token-step{margin-top:.8rem}
 .hold-countdown{font-weight:700;color:var(--caramel);margin:.2rem 0 .6rem;font-variant-numeric:tabular-nums}
 #payTokenBtn{width:100%}
+
+/* reviewer round 6: held-vs-confirmed, card order, sticky, date row */
+.confirmation-facts .fact-full{grid-column:1/-1}
+.confirmation-facts .fact-full strong{white-space:nowrap}
+.not-confirmed{margin:.9rem 0 0;font-weight:700;color:var(--caramel)}
+.token-step{grid-column:1/-1;margin-top:.2rem}
+.sticky-reserve.scroll-hidden{opacity:0;pointer-events:none;transform:translateY(12px)}
+@media(max-width:720px){
+  main{padding-bottom:7.5rem}
+  .signature{padding-bottom:6.5rem}
+  section{scroll-margin-bottom:6rem}
+}
+.confirmation-card{scroll-margin-top:5.5rem}
