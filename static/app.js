@@ -230,6 +230,7 @@ function toggleListItem(name) {
   if (visitList.has(name)) { visitList.delete(name); toast(`${name} removed from your list`); }
   else { visitList.set(name, item); toast(`${name} saved to your list`); }
   $("#listCount").textContent = visitList.size;
+  $("#listToggle").setAttribute("aria-label", `Your list, ${visitList.size} item${visitList.size===1?"":"s"}`);
   document.querySelectorAll(`[data-add="${CSS.escape(name)}"]`).forEach((b) => {
     const added = visitList.has(name);
     b.classList.toggle("added", added); b.textContent = added ? "✓" : "+";
@@ -297,6 +298,21 @@ function renderOffers(offers) {
     ? `${offers[0].title} — code ${offers[0].coupon_code} (till ${humanDate(offers[0].ends_on)})`
     : "Fresh coffee, warm croissants, quiet corners.";
 }
+function istNowMinutes() {
+  if (window.__mockIstMinutes != null) return window.__mockIstMinutes;
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata",
+    hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date());
+  const h = Number(parts.find(p=>p.type==="hour").value) % 24;
+  const m = Number(parts.find(p=>p.type==="minute").value);
+  return h*60+m;
+}
+const SLOT_LEAD_MIN = 30;
+function slotIsPast(date, time) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  if (date !== today) return false;
+  const [h,m] = time.split(":").map(Number);
+  return h*60+m <= istNowMinutes() + SLOT_LEAD_MIN;
+}
 async function loadAvailability(date) {
   window._availDate = date;
   let data;
@@ -318,13 +334,23 @@ async function loadAvailability(date) {
       renderFloorPlan();
     }
   }
-  const chosen = $("#timeSelect").value;
-  $("#availability").innerHTML = data.slots.map((s) => {
-    const free = s.table_free !== false && s.covers_left > 0;
-    return '<button type="button" data-slot="' + s.time + '" ' + (free ? "" : "disabled") +
-      ' aria-pressed="' + (chosen === s.time) + '" class="' + (chosen === s.time ? "selected" : "") +
-      '" aria-label="' + s.time + ", " + selectedTable.name + " " + (free ? "free" : "taken") + '">' +
-      s.time + "<small>" + (free ? "Free" : "Taken") + "</small></button>";
+  let chosen = $("#timeSelect").value;
+  const state = data.slots.map((s) => ({ ...s, past: slotIsPast(date, s.time),
+    free: !slotIsPast(date, s.time) && s.table_free !== false && s.covers_left > 0 }));
+  if (!state.some((s) => s.time === chosen && s.free)) {
+    const next = state.find((s) => s.free);
+    if (next) { chosen = next.time; $("#timeSelect").value = chosen; }
+  }
+  [...$("#timeSelect").options].forEach((o) => {
+    const st = state.find((s) => s.time === o.value);
+    o.disabled = !st || !st.free;
+  });
+  $("#availability").innerHTML = state.map((s) => {
+    const label = s.past ? "Past" : (s.free ? "Free" : "Taken");
+    return '<button type="button" data-slot="' + s.time + '" ' + (s.free ? "" : "disabled aria-disabled=\"true\"") +
+      ' aria-pressed="' + (chosen === s.time && s.free) + '" class="' + (chosen === s.time && s.free ? "selected" : "") + (s.past ? " past" : "") +
+      '" aria-label="' + s.time + ", " + selectedTable.name + " " + label.toLowerCase() + '">' +
+      s.time + "<small>" + label + "</small></button>";
   }).join("");
   document.querySelectorAll("[data-slot]").forEach((b) => b.addEventListener("click", () => {
     $("#timeSelect").value = b.dataset.slot;
@@ -487,7 +513,7 @@ syncThemeButton();
 
 /* Hero mood line + open-now */
 (function initMood() {
-  const now = new Date(); const h = now.getHours() + now.getMinutes() / 60;
+  const h = istNowMinutes() / 60; // cafe time (IST), not visitor timezone
   const moods = [
     [10, 13, "Morning · window light and first bakes"],
     [13, 17, "Afternoon · study light, plug points free"],
@@ -720,8 +746,6 @@ refreshCustomer();
   drawer.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => {
     drawer.classList.add("hidden"); toggle.setAttribute("aria-expanded", "false"); }));
   $("#navSignIn").addEventListener("click", () => { close(); openAccount(); });
-  $("#navList").addEventListener("click", () => { close(); renderList();
-    $("#listDrawer").classList.remove("hidden"); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !drawer.classList.contains("hidden")) close(); });
 })();
@@ -737,10 +761,12 @@ refreshCustomer();
     if (el) io.observe(el); });
 })();
 (function initFloorZoom() {
-  const svg = $("#floorPlan"), wrap = document.querySelector(".floor-wrap");
-  if (!svg || !wrap) return;
-  let scale = 1;
-  const apply = () => { svg.style.width = (scale * 100) + "%"; svg.style.maxWidth = "none"; };
+  const svg = $("#floorPlan"), wrap = document.querySelector(".floor-wrap"),
+        view = $("#floorViewport"), hint = $("#floorHint");
+  if (!svg || !wrap || !view) return;
+  let scale = 1, dragged = false;
+  const apply = () => { svg.style.width = (scale * 100) + "%"; svg.style.maxWidth = "none";
+    if (hint) hint.classList.toggle("hidden", !(scale > 1 && !dragged)); };
   $("#floorZoomIn").addEventListener("click", () => { scale = Math.min(2.6, scale + 0.4); apply(); });
   $("#floorZoomOut").addEventListener("click", () => { scale = Math.max(1, scale - 0.4); apply(); });
   const expandBtn = $("#floorExpand");
@@ -748,8 +774,31 @@ refreshCustomer();
     const on = wrap.classList.toggle("expanded");
     expandBtn.textContent = on ? "Close" : "Expand";
     expandBtn.setAttribute("aria-label", on ? "Close expanded floor plan" : "Expand floor plan");
-    if (on && scale < 1.6) { scale = 1.6; apply(); }
+    if (on) { scale = 1; apply(); view.scrollLeft = 0; view.scrollTop = 0; }
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && wrap.classList.contains("expanded")) expandBtn.click(); });
+  // drag-to-pan (mouse + touch via pointer events); native scroll still works
+  let pan = null;
+  view.addEventListener("pointerdown", (e) => {
+    if (scale <= 1) return;
+    pan = { x: e.clientX, y: e.clientY, sl: view.scrollLeft, st: view.scrollTop, moved: false };
+  });
+  view.addEventListener("pointermove", (e) => {
+    if (!pan) return;
+    const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+    if (Math.abs(dx) + Math.abs(dy) > 6) { pan.moved = true; dragged = true;
+      if (hint) hint.classList.add("hidden"); }
+    view.scrollLeft = Math.max(0, Math.min(view.scrollWidth - view.clientWidth, pan.sl - dx));
+    view.scrollTop = Math.max(0, Math.min(view.scrollHeight - view.clientHeight, pan.st - dy));
+  });
+  ["pointerup","pointercancel","pointerleave"].forEach((ev) =>
+    view.addEventListener(ev, () => { pan = null; }));
+  view.addEventListener("click", (e) => { if (dragged && pan === null) {
+    // suppress table click right after a pan drag
+    if (view.dataset.justDragged) { e.stopPropagation(); e.preventDefault();
+      delete view.dataset.justDragged; } } }, true);
+  view.addEventListener("pointerup", () => { if (dragged) {
+    view.dataset.justDragged = "1"; setTimeout(() => delete view.dataset.justDragged, 250); } });
+  apply();
 })();

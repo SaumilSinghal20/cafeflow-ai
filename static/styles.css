@@ -706,3 +706,29 @@ html[data-theme="dark"] .chat-toggle{background:#2c5f47}
 .list-toggle .list-label{background:transparent;color:inherit;min-width:0;height:auto;padding:0}
 .floor-zoom{position:static;justify-content:flex-end;margin:.2rem 0 .6rem}
 .floor-wrap.expanded .floor-zoom{position:sticky;top:0;z-index:4}
+
+/* reviewer round 3: header fit, list badge, past slots, floor pan hint */
+.floor-hint{margin:.2rem 0 .5rem;font-size:.85rem;font-weight:700;color:var(--caramel)}
+.availability button.past{opacity:.45;text-decoration:line-through}
+.availability button:disabled{cursor:not-allowed}
+.floor-viewport{touch-action:pan-x pan-y;cursor:grab}
+.floor-viewport:active{cursor:grabbing}
+@media(max-width:720px){
+  .topbar{padding:.7rem .8rem;gap:.4rem}
+  .topbar.solid{padding:.5rem .8rem}
+  .brand{font-size:1.08rem;white-space:nowrap}
+  .topbar nav{gap:.35rem;flex:none}
+  .theme-toggle{width:38px;height:38px;flex:none}
+  .list-toggle{padding:.35rem .5rem;gap:.3rem;flex:none}
+  .list-toggle .list-label{display:none}
+  .nav-toggle{width:42px;height:42px;flex:none}
+  #signInToggle{display:none}
+}
+@media(max-width:360px){
+  .topbar{padding-inline:.6rem}
+  .brand{font-size:1rem}
+  .topbar nav{gap:.28rem}
+  .theme-toggle{width:36px;height:36px}
+  .nav-toggle{width:40px;height:40px}
+  .list-toggle{padding:.3rem .42rem}
+}
