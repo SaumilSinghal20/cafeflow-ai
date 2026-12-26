@@ -91,6 +91,20 @@
         <p class="form-msg" id="staffMsg"></p>
       </div>
 
+      <div class="card" data-owner-only id="securityCard">
+        <h3>Login security</h3>
+        <p class="muted">5 failed logins in 15 minutes locks that username + IP for 15 minutes (repeat lockouts double). Sessions expire after 12 hours and logout revokes them server-side.</p>
+        <div id="securityAlert"></div>
+        <div id="securityPanel"><p class="muted">Loading…</p></div>
+        <h4>Change my password</h4>
+        <form id="changePasswordForm" class="ask-row">
+          <input name="current_password" type="password" placeholder="current password" aria-label="Current password" required>
+          <input name="new_password" type="password" placeholder="new password (10+ chars)" aria-label="New password" required>
+          <button class="btn" type="submit">Change password</button>
+        </form>
+        <p class="form-msg" id="changePasswordMsg"></p>
+      </div>
+
 
       <div class="card" data-owner-only id="couponBuilderCard">
         <h3>Coupon Builder — your code, your rules</h3>

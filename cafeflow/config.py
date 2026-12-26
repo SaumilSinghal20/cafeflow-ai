@@ -45,6 +45,16 @@ class Config:
     RATE_AUTH_PHONE_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_PHONE", "5"))
     RATE_AUTH_VERIFY_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_VERIFY", "30"))
     RATE_STAFF_LOGIN_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_STAFF_LOGIN", "20"))
+    # Staff login hardening: DB-backed lockout per username+IP (see
+    # login_security.py) + server-side session expiry/revocation.
+    LOGIN_MAX_FAILURES = int(os.environ.get("CAFEFLOW_LOGIN_MAX_FAILURES", "5"))
+    LOGIN_WINDOW_MINUTES = int(os.environ.get("CAFEFLOW_LOGIN_WINDOW_MINUTES", "15"))
+    LOGIN_LOCKOUT_MINUTES = int(os.environ.get("CAFEFLOW_LOGIN_LOCKOUT_MINUTES", "15"))
+    STAFF_SESSION_HOURS = float(os.environ.get("CAFEFLOW_STAFF_SESSION_HOURS", "12"))
+    # Set CAFEFLOW_COOKIE_SECURE=1 behind HTTPS in production.
+    SESSION_COOKIE_SECURE = os.environ.get("CAFEFLOW_COOKIE_SECURE", "0") == "1"
+    DEMO_DEFAULT_PASSWORDS = {"cafeflow-demo", "manager-demo",
+                              "kitchen-demo", "cashier-demo"}
     # Staff roles (B4): demo users seeded with documented demo passwords,
     # each env-overridable. Real cafe: change in /admin + DEMO_MODE=0.
     STAFF_DEMO_USERS = [

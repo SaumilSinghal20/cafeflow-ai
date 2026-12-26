@@ -30,22 +30,23 @@ OPS = role_required("owner", "manager")
 
 @bp.post("/login")
 def login():
-    """Back-compat alias for /api/staff/login (any staff role)."""
-    if rate_limited(f"login:{client_ip()}:{current_app.config.get('DB_PATH','')}", current_app.config.get("RATE_STAFF_LOGIN_PER_HOUR", 20), 3600):
-        return error("Too many login attempts. Try again later.", 429)
-    data = json_body(request)
-    user = staff_svc.authenticate(
-        get_db(), data.get("username"), data.get("password"))
-    if not user:
-        return error("Invalid username or password.", 401)
-    login_staff(user)
-    return jsonify({"ok": True, "staff": user})
+    """Back-compat alias for /api/staff/login (same hardened handler)."""
+    from .staff import do_staff_login
+    return do_staff_login()
 
 
 @bp.post("/logout")
 def logout():
-    logout_staff()
+    logout_staff(conn=get_db())
     return jsonify({"ok": True})
+
+
+@bp.get("/security")
+@owner_required
+def security():
+    """Login audit + lockout status for the admin security card."""
+    import login_security
+    return jsonify(login_security.security_status(get_db()))
 
 
 @bp.get("/metrics")

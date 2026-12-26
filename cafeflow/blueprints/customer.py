@@ -8,6 +8,7 @@ production (CAFEFLOW_DEMO_MODE=0) never returns it.
 from flask import Blueprint, current_app, jsonify, request, session
 
 import customer_auth as svc
+import login_security
 import messaging
 from ..auth import client_ip, rate_limited
 from ..db import get_db
@@ -30,6 +31,13 @@ def current_customer():
 def request_code():
     data = json_body(request)
     phone = str(data.get("phone") or "")
+    # OTP lockout parity: locked phone cannot request a fresh code to
+    # bypass the wrong-attempt lockout.
+    retry = login_security.locked_retry_after(
+        get_db(), f"otp:{phone}", client_ip())
+    if retry:
+        return error(f"Too many wrong codes. Try again in "
+                     f"{max(1, round(retry / 60))} minute(s).", 429)
     if rate_limited(f"auth-ip:{client_ip()}", current_app.config["RATE_AUTH_IP_PER_HOUR"], 3600) or \
             rate_limited(f"auth-phone:{phone}", current_app.config["RATE_AUTH_PHONE_PER_HOUR"], 3600):
         return error("Too many code requests. Try again in a while.", 429)
@@ -53,11 +61,27 @@ def verify():
     if rate_limited(f"auth-verify:{client_ip()}", current_app.config["RATE_AUTH_VERIFY_PER_HOUR"], 3600):
         return error("Too many attempts. Try again in a while.", 429)
     data = json_body(request)
+    phone = str(data.get("phone") or "")
+    retry = login_security.locked_retry_after(
+        get_db(), f"otp:{phone}", client_ip())
+    if retry:
+        return error(f"Too many wrong codes. Try again in "
+                     f"{max(1, round(retry / 60))} minute(s).", 429)
     try:
-        profile = svc.verify_code(get_db(), data.get("phone"),
+        profile = svc.verify_code(get_db(), phone,
                                   data.get("code"), name=data.get("name"))
     except svc.AuthError as e:
+        if str(e).startswith("Wrong code"):
+            locked, retry = login_security.record_failure(
+                get_db(), f"otp:{phone}", client_ip(),
+                max_failures=current_app.config.get("LOGIN_MAX_FAILURES", 5),
+                window_minutes=current_app.config.get("LOGIN_WINDOW_MINUTES", 15),
+                lockout_minutes=current_app.config.get("LOGIN_LOCKOUT_MINUTES", 15))
+            if locked:
+                return error(f"Too many wrong codes. Try again in "
+                             f"{max(1, round(retry / 60))} minute(s).", 429)
         return error(str(e), 400)
+    login_security.record_success(get_db(), f"otp:{phone}", client_ip())
     session["customer_id"] = profile["id"]
     session["customer_phone"] = profile["phone"]
     session.permanent = True

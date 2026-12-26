@@ -177,6 +177,16 @@ Demo staff logins (fictional; env-overridable, change before real use):
 `owner / cafeflow-demo`, `manager / manager-demo`,
 `kitchen / kitchen-demo`, `cashier / cashier-demo`.
 
+Login security: 5 failed staff logins in 15 min locks that username+IP
+for 15 min (429 + Retry-After; repeat lockouts double, success resets;
+generic errors, no user enumeration). Attempts are audit-logged with an
+alert banner in the admin Login security card. Staff sessions expire
+after 12h (`CAFEFLOW_STAFF_SESSION_HOURS`) and logout/password change
+revoke them server-side. With `CAFEFLOW_DEMO_MODE=0`, signing in with a
+demo default password blocks admin actions until the password is changed;
+also set `CAFEFLOW_COOKIE_SECURE=1` behind HTTPS. Customer OTP wrong-code
+attempts share the same lockout.
+
 ## Not claimed
 
 A real cafe client, real customers, live WhatsApp campaigns, payments

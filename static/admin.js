@@ -568,7 +568,7 @@ const _loadDashboard = loadDashboard;
 loadDashboard = async function () {
   await applyRole();
   await _loadDashboard();
-  loadStaffPanel(); loadThemePanel(); loadThemeList(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory(); loadPaymentsPanel(); loadMenuManager();
+  loadStaffPanel(); loadSecurityPanel(); loadThemePanel(); loadThemeList(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory(); loadPaymentsPanel(); loadMenuManager();
 };
 
 async function loadTokenSettings() {
@@ -1038,3 +1038,31 @@ async function loadThemeList() {
       }));
   } catch { /* owner/manager only */ }
 }
+
+async function loadSecurityPanel() {
+  if (staffRole !== "owner") return;
+  try {
+    const s = await api("/api/owner/security");
+    $("#securityAlert").innerHTML = s.alert
+      ? `<p class="form-msg err" role="alert">⚠ Login alert: ${s.failures_last_hour} failed attempts in the last hour${s.lockouts_last_hour ? `, ${s.lockouts_last_hour} lockout(s)` : ""}. Check the audit below.</p>`
+      : "";
+    const locks = (s.active_lockouts || []).map((l) =>
+      `<tr><td>${esc(l.username)}</td><td>${esc(l.ip)}</td><td>${Math.ceil(l.retry_after_seconds / 60)} min left</td></tr>`).join("");
+    const rows = (s.recent || []).slice(0, 20).map((r) =>
+      `<tr><td>${esc(r.created_at)}</td><td>${esc(r.username)}</td><td>${esc(r.ip)}</td><td>${esc(r.event)}</td><td>${esc(r.detail || "")}</td></tr>`).join("");
+    $("#securityPanel").innerHTML = `
+      <p class="muted">Failed attempts last hour: <strong>${s.failures_last_hour}</strong> · Lockouts last hour: <strong>${s.lockouts_last_hour}</strong></p>
+      ${locks ? `<h4>Active lockouts</h4><div class="table-wrap"><table><thead><tr><th>User</th><th>IP</th><th>Locked</th></tr></thead><tbody>${locks}</tbody></table></div>` : ""}
+      <h4>Login audit</h4>
+      <div class="table-wrap"><table><thead><tr><th>When</th><th>User</th><th>IP</th><th>Event</th><th>Detail</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No login events yet.</td></tr>'}</tbody></table></div>`;
+  } catch (e) { $("#securityPanel").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+$("#changePasswordForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  try {
+    await post("/api/staff/change-password", f);
+    msg($("#changePasswordMsg"), "Password changed. Other sessions signed out.", true);
+    e.target.reset(); loadSecurityPanel();
+  } catch (err) { msg($("#changePasswordMsg"), err.message, false); }
+});

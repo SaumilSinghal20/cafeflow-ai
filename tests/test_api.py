@@ -418,7 +418,8 @@ class TestCustomerAuth(ApiTestBase):
                              json={"phone": "9812341236", "code": wrong})
         v = self.client.post("/api/auth/customer/verify",
                              json={"phone": "9812341236", "code": code})
-        self.assertEqual(v.status_code, 400)
+        # Login-hardening lockout: 5 wrong codes -> 429, correct code too.
+        self.assertEqual(v.status_code, 429)
         self.assertIn("Too many", v.json["error"])
 
     def test_demo_code_hidden_when_demo_mode_off(self):

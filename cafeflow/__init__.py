@@ -13,6 +13,7 @@ import banner_designer
 import core
 import data_assistant
 import customer_auth
+import login_security
 import orders as order_svc
 import payments as payment_svc
 import seed as seed_mod
@@ -82,6 +83,7 @@ def _ensure_database(app):
         order_svc.ensure_order_schema(conn, app.config.get("QR_SECRET"))
         customer_auth.ensure_auth_schema(conn)
         staff_svc.ensure_staff_schema(conn, app.config.get("STAFF_DEMO_USERS"))
+        login_security.ensure_schema(conn)
         theme_svc.ensure_theme_schema(conn)
         payment_svc.ensure_payment_schema(conn)
         banner_designer.ensure_banner_schema(conn)
