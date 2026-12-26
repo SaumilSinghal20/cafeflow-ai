@@ -1069,3 +1069,16 @@ refreshCustomer();
     view.dataset.justDragged = "1"; setTimeout(() => delete view.dataset.justDragged, 250); } });
   apply();
 })();
+
+/* AI-designed live banner (owner prompt -> published template). Rendered
+   as an SVG data-URI image so owner text cannot inject markup. */
+(async () => {
+  try {
+    const { banner } = await api("/api/banner");
+    const box = $("#liveBanner");
+    if (!banner || !box) return;
+    box.innerHTML = `<img class="banner-svg" alt="${esc(banner.headline)}" src="${esc(banner.svg_url)}" loading="lazy">
+      <p class="muted small">${esc(banner.image_label || "")} · valid till ${esc(humanDate(banner.ends_on))}</p>`;
+    box.classList.remove("hidden");
+  } catch { /* no live banner */ }
+})();

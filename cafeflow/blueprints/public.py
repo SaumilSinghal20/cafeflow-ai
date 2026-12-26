@@ -4,8 +4,10 @@ import os
 import time
 from datetime import date, timedelta
 
-from flask import Blueprint, current_app, jsonify, request, send_from_directory
+from flask import (Blueprint, Response, current_app, jsonify, request,
+                   send_from_directory)
 
+import banner_designer
 import core
 import themes as theme_svc
 from ..auth import client_ip, rate_limited
@@ -53,7 +55,13 @@ def static_files(path):
 @bp.get("/api/health")
 def health():
     n = get_db().execute("SELECT COUNT(*) n FROM customers").fetchone()["n"]
-    return jsonify({"ok": True, "customers": n, "demo": True, "backend": "flask"})
+    import ai_providers
+    resp = jsonify({"ok": True, "customers": n, "demo": True,
+                    "backend": "flask",
+                    "ai": ai_providers.provider_status(
+                        ai_providers.settings_from_config(current_app.config))})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @bp.get("/api/cafe")
@@ -72,6 +80,34 @@ def cafe():
 def theme():
     """Active festival theme pack (auto-reverts after end date, IST)."""
     return jsonify({"theme": theme_svc.active_theme(get_db())})
+
+
+@bp.get("/api/banner")
+def banner():
+    """Live AI-designed banner (auto-expires after end date, IST).
+    Shown on homepage + QR ordering screen. Short cache; the SVG itself
+    is served cached-static below."""
+    resp = jsonify({"banner": banner_designer.active_banner(get_db())})
+    resp.headers["Cache-Control"] = "public, max-age=60"
+    return resp
+
+
+@bp.get("/api/banner/<int:template_id>.svg")
+def banner_svg(template_id):
+    """Cached-static banner SVG (ETag + 5-min cache). Only published,
+    in-date banners are public."""
+    import hashlib
+    active = banner_designer.active_banner(get_db())
+    if not active or active["id"] != template_id:
+        return error("Banner not live.", 404)
+    svg = active["svg"]
+    etag = hashlib.sha256(svg.encode()).hexdigest()[:32]
+    if request.headers.get("If-None-Match") == etag:
+        return Response(status=304)
+    resp = Response(svg, mimetype="image/svg+xml")
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    resp.headers["ETag"] = etag
+    return resp
 
 
 @bp.get("/api/offers")

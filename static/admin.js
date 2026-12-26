@@ -4,7 +4,7 @@ let staffRole = null;  // B4: declared early, auto-login below uses it
 function msg(el, text, ok) { el.textContent = text; el.className = "form-msg " + (ok ? "ok" : "err"); }
 function table(rows) {
   if (!rows || !rows.length) return "<p class='muted'>No rows.</p>";
-  const cols = Object.keys(rows[0]);
+  const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   return `<table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>` +
     `<tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${esc(r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
@@ -99,83 +99,150 @@ async function loadSuspiciousPanel() {
       '<p class="muted">Nothing suspicious right now. Holds, walk-in buffer and per-phone limits are guarding the book.</p>';
   } catch (e) { $("#suspiciousList").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
-async function ask(query) {
-  const r = await post("/api/owner/ask", { query });
+let askState = { query: "", offset: 0, rows: [] };
+async function ask(query, append = false) {
+  if (!append) askState = { query, offset: 0, rows: [] };
+  const r = await post("/api/owner/ask",
+    { query, limit: 20, offset: askState.offset });
+  askState.rows = append ? askState.rows.concat(r.rows || []) : (r.rows || []);
+  askState.offset += (r.rows || []).length;
   $("#askAnswer").textContent = r.answer;
-  $("#askQueryRan").textContent = `Query ran: ${r.query_ran}`;
-  $("#askRows").innerHTML = table(r.rows);
+  const range = r.date_range ? ` · ${r.date_range.label} (${r.date_range.start} to ${r.date_range.end})` : "";
+  $("#askQueryRan").textContent =
+    `Intent: ${r.intent} · Provider: ${r.provider || "rules"}${range} · ${r.timing_ms ?? "?"}ms${r.cache_hit ? " · cached" : ""} · Query ran: ${r.query_ran}`;
+  let html = table(askState.rows);
+  if (r.reallocations && r.reallocations.length)
+    html += "<p><strong>Late-guest allotments</strong></p>" + table(r.reallocations);
+  if (r.active_orders && r.active_orders.length)
+    html += "<p><strong>Active kitchen queue</strong></p>" + table(r.active_orders);
+  if (r.bookings && r.bookings.length)
+    html += "<p><strong>Bookings</strong></p>" + table(r.bookings);
+  if (r.orders && r.orders.length)
+    html += "<p><strong>Orders</strong></p>" + table(r.orders);
+  $("#askRows").innerHTML = html;
+  $("#askMoreBtn")?.classList.toggle("hidden", !r.has_more);
+}
+$("#askMoreBtn")?.addEventListener("click", () =>
+  ask(askState.query, true).catch((e) => { $("#askAnswer").textContent = e.message; }));
+async function loadAiStatus() {
+  try {
+    const st = await api("/api/owner/ai/status");
+    $("#aiProviderStatus").textContent =
+      `Groq intent/copy: ${st.groq_configured ? "connected (" + st.groq_model + ")" : "not configured — rule-based parser"} · ` +
+      `Gemini banner image: ${st.gemini_configured ? "connected (" + st.gemini_image_model + ")" : "not configured — theme-pack photo"}. Keys stay on the server.`;
+  } catch { $("#aiProviderStatus").textContent = ""; }
 }
 $("#askForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  try { await ask(e.target.query.value); } catch (err) { $("#askAnswer").textContent = err.message; }
+  const btn = e.target.querySelector("button[type=submit]");
+  btn.disabled = true; btn.textContent = "Checking…";
+  $("#askAnswer").textContent = "Checking your cafe data…";
+  try { await ask(e.target.query.value); }
+  catch (err) { $("#askAnswer").textContent = err.message; }
+  finally { btn.disabled = false; btn.textContent = "Ask"; }
 });
 document.querySelectorAll(".chips button").forEach((b) =>
   b.addEventListener("click", () => ask(b.dataset.q)));
 
-/* Banner generator: background photo from Pexels CDN (CORS-enabled), exact
-   text drawn by code. Coupon code comes only from the owner. */
-const bannerImg = new Image();
-bannerImg.crossOrigin = "anonymous";
-bannerImg.src = PX(9454726, 1400);
-function drawBanner(canvas, parsed, couponCode) {
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width, H = canvas.height;
-  if (bannerImg.complete && bannerImg.naturalWidth) {
-    const scale = Math.max(W / bannerImg.naturalWidth, H / bannerImg.naturalHeight);
-    const w = bannerImg.naturalWidth * scale, h = bannerImg.naturalHeight * scale;
-    ctx.drawImage(bannerImg, (W - w) / 2, (H - h) / 2, w, h);
-  } else { ctx.fillStyle = "#1d4633"; ctx.fillRect(0, 0, W, H); }
-  const panelW = W * (W > H ? 0.46 : 0.86);
-  ctx.fillStyle = "rgba(251,247,236,0.95)";
-  ctx.fillRect(0, 0, panelW, H);
-  ctx.fillStyle = "#1d4633";
-  ctx.textBaseline = "middle";
-  const x = panelW * 0.12;
-  ctx.font = `500 ${H * 0.16}px Georgia, serif`;
-  ctx.fillText(parsed.title, x, H * 0.34);
-  ctx.font = `italic 500 ${H * 0.085}px Georgia, serif`;
-  ctx.fillText(parsed.subtitle, x, H * 0.50);
-  ctx.font = `${H * 0.045}px Helvetica, Arial, sans-serif`;
-  ctx.fillStyle = "#7d6b57";
-  ctx.fillText(parsed.duration_label.toUpperCase(), x, H * 0.62);
-  if (couponCode) {
-    ctx.strokeStyle = "#a9761f"; ctx.setLineDash([8, 6]); ctx.lineWidth = 2;
-    const bw = panelW * 0.62, bh = H * 0.11, by = H * 0.72;
-    ctx.strokeRect(x, by, bw, bh);
-    ctx.setLineDash([]);
-    ctx.fillStyle = "#1d4633";
-    ctx.font = `bold ${H * 0.055}px Helvetica, Arial, sans-serif`;
-    ctx.fillText(couponCode.toUpperCase(), x + bw * 0.08, by + bh / 2);
-  }
+/* AI Banner Designer: prompt -> preview (SVG template) -> owner coupon ->
+   publish live to homepage + QR ordering. SVG rendered via data URI so
+   owner text can never inject markup into the page. */
+let bannerTemplateId = null;
+function svgImg(svg, alt) {
+  return `<img class="banner-svg" alt="${esc(alt || "Banner preview")}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}">`;
 }
-async function previewBanner() {
-  const f = Object.fromEntries(new FormData($("#bannerForm")));
-  const parsed = await post("/api/owner/banners/parse", { prompt: f.prompt });
-  const draw = () => { drawBanner($("#bannerWide"), parsed, f.coupon_code); drawBanner($("#bannerSquare"), parsed, f.coupon_code); };
-  if (bannerImg.complete) draw(); else bannerImg.onload = draw;
-  return parsed;
+async function loadBannerHistory() {
+  if (staffRole !== "owner") return;
+  try {
+    const { banners, active } = await api("/api/owner/banners/design/history");
+    $("#bannerHistory").innerHTML = banners.length ? `<table><thead><tr>
+      <th>Version</th><th>Headline</th><th>Code</th><th>Dates</th><th>Status</th><th>Image</th><th></th></tr></thead><tbody>${
+      banners.map((b) => `<tr><td>v${b.version}${active && active.id === b.id ? " · live" : ""}</td>
+        <td>${esc(b.headline)}</td><td>${esc(b.coupon_code || "—")}</td>
+        <td>${esc(b.starts_on)} to ${esc(b.ends_on)}</td><td>${esc(b.status)}</td>
+        <td>${b.image_kind === "gemini" ? "Gemini AI" : "pack photo"}</td>
+        <td>${b.status === "published"
+          ? `<button class="btn ghost small" data-banner-unpublish="${b.id}">Unpublish</button>`
+          : (b.coupon_code ? `<button class="btn ghost small" data-banner-rollback="${b.id}">Rollback to this</button>` : "")}
+        </td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted">No banner versions yet — design your first above.</p>';
+    document.querySelectorAll("[data-banner-unpublish]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        try {
+          const r = await post(`/api/owner/banners/design/${btn.dataset.bannerUnpublish}/unpublish`);
+          msg($("#bannerDesignMsg"), r.message, true); loadBannerHistory();
+        } catch (e) { msg($("#bannerDesignMsg"), e.message, false); }
+      }));
+    document.querySelectorAll("[data-banner-rollback]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        try {
+          const r = await post(`/api/owner/banners/design/${btn.dataset.bannerRollback}/rollback`);
+          msg($("#bannerDesignMsg"), r.message, true); loadBannerHistory();
+        } catch (e) { msg($("#bannerDesignMsg"), e.message, false); }
+      }));
+  } catch (e) { $("#bannerHistory").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
-$("#previewBtn").addEventListener("click", async () => {
-  try { await previewBanner(); msg($("#bannerMsg"), "Preview ready. Add your coupon code, then publish.", true); }
-  catch (err) { msg($("#bannerMsg"), err.message, false); }
+let bannerPollTimer = null;
+function renderBannerPreview(b) {
+  const box = $("#bannerDesignPreview");
+  box.classList.remove("hidden");
+  box.innerHTML = svgImg(b.svg, b.headline) +
+    `<p class="muted small">v${b.version} · ${esc(b.layout)} layout · ${esc(b.image_label)} · provider: ${esc(b.provider)} · live ${esc(b.starts_on)} to ${esc(b.ends_on)} if published.` +
+    (b.generation_status === "pending" ? " <strong>AI image/copy generating in background…</strong>" : "") + "</p>";
+}
+function pollBanner(templateId) {
+  clearTimeout(bannerPollTimer);
+  let tries = 0;
+  const tick = async () => {
+    try {
+      const b = await api(`/api/owner/banners/design/${templateId}/status`);
+      renderBannerPreview(b);
+      if (b.generation_status === "pending" && ++tries < 25)
+        bannerPollTimer = setTimeout(tick, 1500);
+      else if (b.generation_status !== "pending") {
+        msg($("#bannerDesignMsg"), "AI generation finished. Enter your coupon code, then publish.", true);
+        loadBannerHistory();
+      }
+    } catch { /* keep instant preview */ }
+  };
+  bannerPollTimer = setTimeout(tick, 1200);
+}
+$("#bannerDesignPreviewBtn")?.addEventListener("click", async (ev) => {
+  const f = Object.fromEntries(new FormData($("#bannerDesignForm")));
+  const btn = ev.currentTarget;
+  btn.disabled = true; btn.textContent = "Designing…";
+  try {
+    const b = await post("/api/owner/banners/design/preview", {
+      prompt: f.prompt, coupon_code: f.coupon_code || undefined,
+      per_customer_limit: Number(f.per_customer_limit || 1),
+      total_redemption_limit: f.total_redemption_limit ? Number(f.total_redemption_limit) : undefined });
+    bannerTemplateId = b.id;
+    renderBannerPreview(b);
+    $("#bannerDesignPublishBtn").disabled = false;
+    msg($("#bannerDesignMsg"),
+      `Instant preview ready in ${b.timing_ms ?? "?"}ms.` +
+      (b.generation_status === "pending"
+        ? " AI image/copy is generating in the background — you can publish now or wait for it."
+        : " Enter your coupon code, then publish — it goes live automatically."), true);
+    if (b.generation_status === "pending") pollBanner(b.id);
+    loadBannerHistory();
+  } catch (e) { msg($("#bannerDesignMsg"), e.message, false); }
+  finally { btn.disabled = false; btn.textContent = "Design preview"; }
 });
-$("#bannerForm").addEventListener("submit", async (e) => {
+$("#bannerDesignForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (!bannerTemplateId) {
+    msg($("#bannerDesignMsg"), "Design a preview first, then publish.", false);
+    return;
+  }
   const f = Object.fromEntries(new FormData(e.target));
   try {
-    const r = await post("/api/owner/banners/publish", f);
-    msg($("#bannerMsg"), `Published with your code ${r.coupon_code}, live ${r.starts_on} to ${r.ends_on}. It now shows on the public site.`, true);
-    await previewBanner();
-    const data = await api("/api/offers"); renderOffers(data.offers);
-    loadDashboard();
-  } catch (err) { msg($("#bannerMsg"), err.message, false); }
+    const r = await post("/api/owner/banners/design/publish",
+      { template_id: bannerTemplateId, coupon_code: f.coupon_code });
+    msg($("#bannerDesignMsg"), r.message, true);
+    loadBannerHistory(); loadDashboard();
+  } catch (err) { msg($("#bannerDesignMsg"), err.message, false); }
 });
-function download(canvasId, name) {
-  const a = document.createElement("a");
-  a.download = name; a.href = $(canvasId).toDataURL("image/png"); a.click();
-}
-$("#dlWide").addEventListener("click", (e) => { e.preventDefault(); download("#bannerWide", "cafe-offer-banner-16x9.png"); });
-$("#dlSquare").addEventListener("click", (e) => { e.preventDefault(); download("#bannerSquare", "cafe-offer-banner-square.png"); });
 
 $("#campaignForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -325,7 +392,7 @@ const _loadDashboard = loadDashboard;
 loadDashboard = async function () {
   await applyRole();
   await _loadDashboard();
-  loadStaffPanel(); loadThemePanel(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel();
+  loadStaffPanel(); loadThemePanel(); loadDeadHours(); loadTokenSettings(); loadWhatsappPanel(); loadAiStatus(); loadBannerHistory();
 };
 
 async function loadTokenSettings() {

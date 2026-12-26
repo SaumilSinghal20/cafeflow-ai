@@ -1365,6 +1365,15 @@ def redeem_coupon(conn, coupon_code, phone):
     ).fetchone()["n"]
     if used >= offer["per_customer_limit"]:
         raise RedemptionError("This coupon has already been redeemed by this customer.")
+    total_limit = offer["total_redemption_limit"] \
+        if "total_redemption_limit" in offer.keys() else None
+    if total_limit:
+        total_used = conn.execute(
+            "SELECT COUNT(*) AS n FROM redemptions WHERE offer_id = ?",
+            (offer["id"],)).fetchone()["n"]
+        if total_used >= total_limit:
+            raise RedemptionError(
+                "This coupon has reached its total redemption limit.")
 
     customer_id = customer["id"] if customer else upsert_customer(conn, "Guest", phone)
     conn.execute(
@@ -1446,71 +1455,16 @@ def repeat_vs_new_this_month(conn):
 
 
 # ------------------------------------------------------------- owner AI prompt
-def answer_owner_query(conn, query):
-    """Local intent parser over read-only queries. No arbitrary SQL/code.
-    Returns the intent, a human-readable description of the query that ran,
-    a plain-language answer and result rows."""
-    text = (query or "").strip().lower()
-    if not text:
-        raise ValueError("Type a question, e.g. 'recent 5 reservations'.")
-
-    m = re.search(r"recent\s+(\d+)\s+reservations?", text) or \
-        re.search(r"last\s+(\d+)\s+reservations?", text)
-    if m or ("reservation" in text and ("recent" in text or "latest" in text)):
-        n = int(m.group(1)) if m else 5
-        rows = recent_reservations(conn, n)
-        return {"intent": "recent_reservations",
-                "query_ran": f"SELECT ... FROM reservations ORDER BY created_at DESC LIMIT {n}",
-                "answer": f"Here are the {len(rows)} most recent reservations.",
-                "rows": rows}
-
-    m = re.search(r"(?:not visited|inactive|haven'?t (?:come|visited)|no visit).*?(\d+)\s*days?", text) or \
-        re.search(r"(\d+)\s*days?.*?(?:inactive|not visited)", text)
-    if m or "inactive" in text or "not visited" in text or "hasn't come" in text or "hasnt come" in text:
-        days = int(m.group(1)) if m else 45
-        seg = inactive_customers(conn, days, limit=20)
-        return {"intent": "inactive_customers",
-                "query_ran": f"SELECT ... FROM customers WHERE last_visit <= today-{days}d "
-                             f"AND consent_marketing=1 (total={seg['total']})",
-                "answer": f"{seg['total']} customers have not visited in {days}+ days. "
-                          f"Showing the 20 longest-inactive.",
-                "rows": seg["customers"]}
-
-    if "feedback" in text or "rating" in text or "review" in text:
-        only_today = "today" in text
-        rows = recent_feedback(conn, 20, only_today=only_today)
-        avg_row = conn.execute(
-            "SELECT AVG(rating) a, COUNT(*) n FROM feedback" +
-            (" WHERE date(created_at) = ?" if only_today else ""),
-            (today().isoformat(),) if only_today else (),
-        ).fetchone()
-        avg = round(avg_row["a"], 2) if avg_row["a"] else None
-        scope = "today" if only_today else "overall"
-        return {"intent": "feedback",
-                "query_ran": f"SELECT AVG(rating), COUNT(*) FROM feedback ({scope}) + latest 20",
-                "answer": f"Average rating {scope}: {avg} from {avg_row['n']} feedback entries.",
-                "rows": rows}
-
-    if "repeat" in text or ("new" in text and "customer" in text):
-        data = repeat_vs_new_this_month(conn)
-        return {"intent": "repeat_vs_new",
-                "query_ran": "customers created this month vs repeat customers active this month",
-                "answer": (f"This month: {data['new_customers']} new customers and "
-                           f"{data['repeat_customers_active']} repeat customers visited."),
-                "rows": [data]}
-
-    if "redemption" in text or "coupon" in text or "offer" in text:
-        rows = top_offer_redemptions(conn, 5)
-        return {"intent": "top_offer_redemptions",
-                "query_ran": "SELECT coupon_code, COUNT(redemptions) FROM offers LEFT JOIN redemptions GROUP BY offer",
-                "answer": "Top offers by redemptions (owner-created coupon codes only).",
-                "rows": rows}
-
-    return {"intent": "help", "query_ran": "no query ran",
-            "answer": ("I can answer: 'recent 5 reservations', 'who has not visited in 45 days', "
-                       "'today's feedback', 'average rating', 'repeat vs new customers this month', "
-                       "'top offer redemptions'."),
-            "rows": []}
+def answer_owner_query(conn, query, role="owner", staff_username=None,
+                       settings=None):
+    """Owner AI Data Assistant (data_assistant.py): plain English/Hinglish
+    -> allowlisted intent -> fixed read-only query. Groq may classify when
+    configured; it can never supply SQL. See data_assistant for the full
+    intent list and safety contract."""
+    import data_assistant
+    return data_assistant.answer(conn, query, role=role,
+                                 staff_username=staff_username,
+                                 settings=settings)
 
 
 # ------------------------------------------------------------------ chat widget

@@ -375,6 +375,15 @@ def _validate_coupon(conn, coupon_code, phone, customer_id):
     ).fetchone()["n"]
     if used >= offer["per_customer_limit"]:
         raise OrderError("This coupon has already been redeemed by this customer.")
+    total_limit = offer["total_redemption_limit"] \
+        if "total_redemption_limit" in offer.keys() else None
+    if total_limit:
+        total_used = conn.execute(
+            "SELECT COUNT(*) AS n FROM redemptions WHERE offer_id = ?",
+            (offer["id"],)).fetchone()["n"]
+        if total_used >= total_limit:
+            raise OrderError(
+                "This coupon has reached its total redemption limit.")
     return offer
 
 

@@ -8,7 +8,10 @@ kitchen/cashier never reach this blueprint (403).
 """
 from flask import Blueprint, current_app, jsonify, request
 
+import ai_providers
+import banner_designer
 import core
+import data_assistant
 import dead_hours
 import messaging
 import orders as order_svc
@@ -27,7 +30,7 @@ OPS = role_required("owner", "manager")
 @bp.post("/login")
 def login():
     """Back-compat alias for /api/staff/login (any staff role)."""
-    if rate_limited(f"login:{client_ip()}", 20, 3600):
+    if rate_limited(f"login:{client_ip()}:{current_app.config.get('DB_PATH','')}", current_app.config.get("RATE_STAFF_LOGIN_PER_HOUR", 20), 3600):
         return error("Too many login attempts. Try again later.", 429)
     data = json_body(request)
     user = staff_svc.authenticate(
@@ -147,8 +150,87 @@ def whatsapp_test():
 @bp.post("/ask")
 @OPS
 def ask():
+    """AI Data Assistant: owner + manager (read-only). Manager always sees
+    masked phones; only the owner can unmask via explicit phone lookup."""
+    data = json_body(request)
+    staff = current_staff() or {}
     try:
-        return jsonify(core.answer_owner_query(get_db(), json_body(request).get("query")))
+        return jsonify(data_assistant.answer(
+            get_db(), data.get("query"), role=staff.get("role", "owner"),
+            staff_username=staff.get("username"),
+            settings=ai_providers.settings_from_config(current_app.config),
+            limit=data.get("limit"), offset=data.get("offset")))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.get("/ai/status")
+@OPS
+def ai_status():
+    """Which AI providers are configured (booleans only, never keys)."""
+    return jsonify(ai_providers.provider_status(
+        ai_providers.settings_from_config(current_app.config)))
+
+
+# ---------------------------------------------- AI banner/template designer
+@bp.post("/banners/design/preview")
+@owner_required
+def banner_design_preview():
+    data = json_body(request)
+    try:
+        return jsonify(banner_designer.design_preview(
+            get_db(), data.get("prompt"),
+            coupon_code=data.get("coupon_code"),
+            per_customer_limit=data.get("per_customer_limit", 1),
+            total_redemption_limit=data.get("total_redemption_limit"),
+            created_by=(current_staff() or {}).get("username", "owner"),
+            settings=ai_providers.settings_from_config(current_app.config),
+            use_gemini=data.get("use_gemini", True))), 201
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/banners/design/publish")
+@owner_required
+def banner_design_publish():
+    data = json_body(request)
+    try:
+        return jsonify(banner_designer.publish_banner(
+            get_db(), data.get("template_id"), data.get("coupon_code")))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.get("/banners/design/<int:template_id>/status")
+@owner_required
+def banner_design_status(template_id):
+    """Poll async Groq/Gemini enrichment (instant preview came first)."""
+    try:
+        return jsonify(banner_designer.generation_status(get_db(), template_id))
+    except ValueError as e:
+        return error(str(e), 404)
+
+
+@bp.get("/banners/design/history")
+@owner_required
+def banner_design_history():
+    return jsonify(banner_designer.banner_history(get_db()))
+
+
+@bp.post("/banners/design/<int:template_id>/unpublish")
+@owner_required
+def banner_design_unpublish(template_id):
+    try:
+        return jsonify(banner_designer.unpublish_banner(get_db(), template_id))
+    except ValueError as e:
+        return error(str(e), 400)
+
+
+@bp.post("/banners/design/<int:template_id>/rollback")
+@owner_required
+def banner_design_rollback(template_id):
+    try:
+        return jsonify(banner_designer.rollback_banner(get_db(), template_id))
     except ValueError as e:
         return error(str(e), 400)
 

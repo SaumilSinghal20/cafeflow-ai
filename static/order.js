@@ -409,3 +409,15 @@ async function openRazorpayCheckout(checkout) {
     }
   } catch { /* mock label in HTML already honest */ }
 })();
+
+/* AI-designed live banner on the QR ordering screen too. */
+(async () => {
+  try {
+    const res = await fetch("/api/banner");
+    const { banner } = await res.json();
+    const box = document.querySelector("#liveBanner");
+    if (!banner || !box) return;
+    box.innerHTML = `<img class="banner-svg" alt="${esc(banner.headline)}" src="${esc(banner.svg_url)}" loading="lazy">`;
+    box.classList.remove("hidden");
+  } catch { /* no live banner */ }
+})();

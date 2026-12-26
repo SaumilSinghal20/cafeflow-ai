@@ -37,6 +37,7 @@ class Config:
     RATE_AUTH_IP_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_IP", "10"))
     RATE_AUTH_PHONE_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_PHONE", "5"))
     RATE_AUTH_VERIFY_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_AUTH_VERIFY", "30"))
+    RATE_STAFF_LOGIN_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_STAFF_LOGIN", "20"))
     # Staff roles (B4): demo users seeded with documented demo passwords,
     # each env-overridable. Real cafe: change in /admin + DEMO_MODE=0.
     STAFF_DEMO_USERS = [
@@ -68,3 +69,12 @@ class Config:
     WHATSAPP_DEMO_TEXT = os.environ.get("WHATSAPP_DEMO_TEXT", "0")
     WHATSAPP_DEMO_RECIPIENTS = os.environ.get("WHATSAPP_DEMO_RECIPIENTS", "")
     WHATSAPP_TRANSPORT = None  # injectable in tests only
+    # AI providers (owner data assistant + banner designer): env-gated,
+    # server-side only, never sent to browser. Absent -> rule-based /
+    # theme-pack fallback, clearly labelled in admin.
+    GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+    GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant")
+    GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+    GEMINI_IMAGE_MODEL = os.environ.get("GEMINI_IMAGE_MODEL",
+                                        "gemini-2.5-flash-image")
+    AI_TRANSPORT = None  # injectable in tests only

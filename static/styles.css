@@ -775,3 +775,12 @@ img{background:#2b2118}
 .checkin-pin strong{display:block;font-family:var(--serif);font-size:2.4rem;
   letter-spacing:.35em;margin:.3rem 0;color:var(--ink)}
 .checkin-pin small{color:var(--muted);line-height:1.5}
+
+/* AI banner designer + live banner (homepage / QR ordering / admin) */
+.live-banner{margin:0 0 1.6rem}
+.banner-svg{width:100%;height:auto;display:block;border-radius:14px;
+  border:1px solid var(--line);background:var(--paper)}
+.banner-design-preview{margin-top:1rem}
+.banner-design-preview .banner-svg{box-shadow:var(--shadow)}
+.live-banner .muted{margin-top:.5rem}
+html[data-theme="dark"] .banner-svg{border-color:var(--line)}

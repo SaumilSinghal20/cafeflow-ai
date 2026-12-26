@@ -9,7 +9,9 @@ import os
 
 from flask import Flask, jsonify, request
 
+import banner_designer
 import core
+import data_assistant
 import customer_auth
 import orders as order_svc
 import payments as payment_svc
@@ -82,5 +84,7 @@ def _ensure_database(app):
         staff_svc.ensure_staff_schema(conn, app.config.get("STAFF_DEMO_USERS"))
         theme_svc.ensure_theme_schema(conn)
         payment_svc.ensure_payment_schema(conn)
+        banner_designer.ensure_banner_schema(conn)
+        data_assistant.ensure_assistant_schema(conn)
     finally:
         conn.close()

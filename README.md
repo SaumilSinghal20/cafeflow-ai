@@ -42,10 +42,16 @@ demo instead):
   late-guest reallocation (missed slot + PIN/QR → staff allot same/another
   free table, token credit carries; unpaid guests seated with no credit;
   no table free → waitlist with credit preserved)
-- **Owner admin** (`/admin`) — metrics, natural-language prompt box over
-  live data (safe fixed queries, shows the query it ran), offer-banner
-  generator, inactive-customer win-back, Dead-Hours Filler, festival
-  theme packs by prompt, staff roles, printable table QRs
+- **Owner admin** (`/admin`) — metrics, **AI Data Assistant** (ask in
+  English/Hinglish: sales, transactions, token payments, refunds/credits,
+  bookings, no-shows/late guests, top items, repeat customers, coupon
+  redemptions, kitchen orders, staff actions — allowlisted intents mapped
+  to fixed read-only queries, phones masked, manager read-only),
+  **AI Banner Designer** (prompt describes design + offer + dates, instant
+  preview, owner coupon, publish pushes live to homepage + QR ordering,
+  auto-expire, version history/unpublish/rollback), inactive-customer
+  win-back, Dead-Hours Filler, festival theme packs by prompt, staff
+  roles, printable table QRs
 - **Owner-only coupons** — the system never invents a coupon code;
   publishing an offer/banner/campaign without an owner-entered code is
   blocked in code
@@ -67,8 +73,21 @@ architecture and `FLOW_DIAGRAMS.md` for product flows.
   returned when `CAFEFLOW_DEMO_MODE=0`.
 - **Data** — 10,000 synthetic seeded customers; the cafe, menu, contact
   details and visit history are fictional.
-- **"AI" parsing** — local rule-based intent/offer parser, designed to
-  swap in an LLM API behind the same interface.
+- **AI providers (env-gated)** — `GROQ_API_KEY` (fast
+  `llama-3.1-8b-instant`, 4s timeout) may classify data questions into the
+  same allowlisted intents and draft banner copy; it never writes SQL and
+  never invents coupons/discounts. `GEMINI_API_KEY`
+  (`gemini-2.5-flash-image`) may generate the banner background image
+  (compressed to WebP/JPEG ≤1200px). Keys are server-side only, never
+  sent to the browser or logged. Without keys — or on free-tier quota/
+  provider failure — everything falls back instantly to the rule parser +
+  pre-designed theme-pack photo, clearly labelled in admin.
+- **Performance** — banner preview is instant (rule template first, AI
+  enrichment in background with status polling, identical prompts cached),
+  live banner SVG served cached-static (ETag/5-min), data-assistant
+  queries indexed with a 20s result cache for aggregates, timings shown
+  in admin. Render free tier still cold-starts after idle (~50s);
+  `/api/health` is the light keepalive/prewarm endpoint.
 
 ## Problem solved: preventing double bookings
 
@@ -119,7 +138,7 @@ and a prankster can't lock the whole floor for free. Layers:
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python seed.py --force    # 10,000 synthetic customers
 .venv/bin/python app.py --port 8000 # http://127.0.0.1:8000
-.venv/bin/python -m unittest discover -s tests   # 122 tests
+.venv/bin/python -m unittest discover -s tests   # 139 tests
 ```
 
 Demo staff logins (fictional; env-overridable, change before real use):
