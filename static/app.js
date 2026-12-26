@@ -301,14 +301,18 @@ async function loadCafe() {
   // Cafe time (IST), not UTC: at 3 AM IST the UTC date is still yesterday,
   // which let people pick a past date. en-CA gives YYYY-MM-DD.
   window._bookingPolicy = data.booking_policy || { window_days: 7, token_small_paise: 30000, token_large_paise: 50000 };
-  dateInput.value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-  dateInput.min = dateInput.value;
-  const maxD = new Date(dateInput.value + "T12:00:00");
+  const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  if (!dateInput.value || dateInput.value < todayIst) dateInput.value = todayIst;
+  dateInput.min = todayIst;
+  const maxD = new Date(todayIst + "T12:00:00");
   maxD.setDate(maxD.getDate() + window._bookingPolicy.window_days);
   dateInput.max = maxD.toLocaleDateString("en-CA");
   updatePolicyNote();
   loadAvailability(dateInput.value);
-  dateInput.addEventListener("change", () => { updatePolicyNote(); loadAvailability(dateInput.value); });
+  if (!dateInput.dataset.bound) { dateInput.dataset.bound = "1";
+    const onDate = () => { updatePolicyNote(); loadAvailability(dateInput.value); };
+    dateInput.addEventListener("change", onDate);
+    dateInput.addEventListener("input", onDate); }
   document.querySelector('#reserveForm input[name="party_size"]')
     .addEventListener("input", updatePolicyNote);
 }
@@ -491,6 +495,11 @@ $("#reserveForm").addEventListener("submit", async (e) => {
   }
   try {
     let r = await post("/api/reservations", f);
+    const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (f.date > todayIst && !r.token_required && r.status === "confirmed") {
+      msg($("#reserveMsg"), "Something went wrong: future-date bookings need a token. Please retry.", false);
+      return;
+    }
     if (r.token_required) {
       const amt = r.token_amount_paise / 100;
       msg($("#reserveMsg"), `Table held for 10 minutes. Pay the ₹${amt} token to confirm — it is adjusted in your bill.`, true);
@@ -498,6 +507,9 @@ $("#reserveForm").addEventListener("submit", async (e) => {
       payBtn.type = "button"; payBtn.className = "btn"; payBtn.id = "payTokenBtn";
       payBtn.textContent = `Pay ₹${amt} token (demo payment)`;
       $("#reserveMsg").after(payBtn);
+      const submitBtn = $("#reserveForm button[type=submit]");
+      submitBtn.disabled = true; submitBtn.textContent = "Token payment pending…";
+      payBtn.scrollIntoView({ behavior: "smooth", block: "center" });
       await new Promise((resolve) => payBtn.addEventListener("click", async () => {
         payBtn.disabled = true; payBtn.textContent = "Paying…";
         try {
@@ -509,7 +521,10 @@ $("#reserveForm").addEventListener("submit", async (e) => {
               r = await post(`/api/reservations/${r.id}/pay-token`, resp);
             });
           }
-          payBtn.remove(); resolve();
+          payBtn.remove();
+          const sb = $("#reserveForm button[type=submit]");
+          sb.disabled = false; sb.textContent = "Confirm reservation";
+          resolve();
         } catch (err) { msg($("#reserveMsg"), err.message, false); payBtn.disabled = false;
           payBtn.textContent = `Pay ₹${amt} token (demo payment)`; }
       }, { once: false }));
@@ -671,6 +686,16 @@ if (_shot.has('shot')) { document.body.classList.add('shot');
   if (y) setTimeout(() => window.scrollTo(0, y), 350); }
 selectTable("W2", false);
 bindAddButtons();
+// Bind date handling immediately: if the user picks a future date while
+// /api/cafe is still loading (cold start), policy note + slots must react
+// and loadCafe must not reset their choice back to today.
+(() => {
+  const di = document.querySelector('#reserveForm input[name="date"]');
+  if (di && !di.dataset.bound) { di.dataset.bound = "1";
+    const onDate = () => { updatePolicyNote(); if (di.value) loadAvailability(di.value); };
+    di.addEventListener("change", onDate);
+    di.addEventListener("input", onDate); }
+})();
 loadCafe();
 
 /* ---------------------------------------------------- customer auth */
@@ -685,8 +710,8 @@ function syncAuthUi() {
     ? "Hi, " + currentCustomer.name.split(" ")[0] : "Sign in";
   const note = $("#reserveAuthNote");
   if (note) note.textContent = currentCustomer
-    ? `Signed in as ${currentCustomer.name} (${currentCustomer.phone}). Free for up to 6 guests; your booking confirms instantly.`
-    : "Free for up to 6 guests. Sign in with your phone to book — the code we send is your confirmation, and it keeps prank bookings out.";
+    ? `Signed in as ${currentCustomer.name} (${currentCustomer.phone}). Today is free; future dates need a token, adjusted in your bill.`
+    : "Sign in with your phone to book — it keeps prank bookings out. Today is free; future dates need a token, adjusted in your bill.";
   if (currentCustomer) {
     const form = $("#reserveForm");
     if (form) {

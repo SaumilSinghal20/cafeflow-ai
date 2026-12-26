@@ -49,5 +49,11 @@ console.log(today, slotIsPast(today,"10:00"), slotIsPast(today,"13:00"),
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("2026-12-26 true true false false", out.stdout)
 
+    def test_future_date_not_reset_and_token_guard(self):
+        self.assertIn("if (!dateInput.value || dateInput.value < todayIst)", self.js)
+        self.assertIn("future-date bookings need a token", self.js)
+        self.assertIn("Token payment pending", self.js)
+        self.assertNotIn("your booking confirms instantly", self.js)
+
 if __name__ == "__main__":
     unittest.main()
