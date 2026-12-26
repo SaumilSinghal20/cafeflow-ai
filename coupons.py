@@ -324,6 +324,11 @@ def rules_from_offer(offer):
             rules["legacy_category"] = cat
     if not rules["terms"]:
         rules["terms"] = terms_text(rules)
+        if rules.get("legacy_category"):
+            # Legacy eligibility lives in category text; terms must not
+            # claim "all items" for e.g. WEEKEND20 (coffees only).
+            rules["terms"] = rules["terms"].replace(
+                "all items", rules["legacy_category"])
     return rules
 
 

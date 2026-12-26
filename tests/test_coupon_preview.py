@@ -40,6 +40,7 @@ class TestCouponPreview(ApiTestBase):
                     + pasta["price_paise"] * 2)
         self.assertEqual(p["subtotal_paise"], subtotal)
         self.assertEqual(p["eligible_subtotal_paise"], 48000)
+        self.assertIn("all coffees", p["coupon_terms"])
         self.assertEqual(p["discount_paise"], 9600)  # 20% of coffees only
         self.assertEqual(p["gst_paise"], round((subtotal - 9600) * 0.05))
         self.assertEqual(p["total_paise"],
