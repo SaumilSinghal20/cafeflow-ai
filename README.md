@@ -37,7 +37,8 @@ demo instead):
   or at counter, live status + waiting-time range, silent service buttons
 - **Kitchen** (`/kitchen`) — KDS board, age timers, payment badges,
   Accept → Preparing → Ready → Served
-- **Counter** (`/counter`) — cash-pending orders, mark received, receipt
+- **Counter** (`/counter`) — cash-pending orders, mark received, receipt,
+  verified guest check-in (booking reference/phone + one-time PIN)
 - **Owner admin** (`/admin`) — metrics, natural-language prompt box over
   live data (safe fixed queries, shows the query it ran), offer-banner
   generator, inactive-customer win-back, Dead-Hours Filler, festival
@@ -85,6 +86,14 @@ and a prankster can't lock the whole floor for free. Layers:
 - **Token policy** — same-day free, future dates token-backed
   (adjusted in the bill, refunded on cancel ≥2h before), bookings open
   only 7 days ahead — enforced on the server, not just the date picker.
+- **Verified check-in** — paying the token issues a secret 6-digit PIN
+  (stored hashed, shown once). Staff (owner/manager/cashier) verify
+  booking reference/phone + PIN at arrival; only then is the token
+  locked as credit to that table+phone and auto-deducted from the first
+  bill ("Booking token adjusted −₹300"). Someone else sitting at the
+  table without the PIN gets no deduction; the PIN dies after one use,
+  wrong PINs lock check-in after 5 attempts, and expired/no-show
+  bookings (30-minute grace) cannot check in.
 - **Anti-prank** — verified phone required, one active reservation per
   phone per day, free tier capped at 6 guests and 80% of slot capacity
   (walk-in buffer), rate limits, honeypot, no-show flagging, owner
@@ -99,7 +108,7 @@ and a prankster can't lock the whole floor for free. Layers:
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python seed.py --force    # 10,000 synthetic customers
 .venv/bin/python app.py --port 8000 # http://127.0.0.1:8000
-.venv/bin/python -m unittest discover -s tests   # 102 tests
+.venv/bin/python -m unittest discover -s tests   # 116 tests
 ```
 
 Demo staff logins (fictional; env-overridable, change before real use):

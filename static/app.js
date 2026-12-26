@@ -511,7 +511,11 @@ function showConfirmation(r, seatPreference) {
       <div><span>Booking reference</span><strong>${esc(r.confirmation_code)}</strong></div>
       ${token}
     </div>
-    <p class="muted">Show the reference at the door. We will keep your corner.</p>
+    ${r.checkin_pin ? `<div class="checkin-pin">
+      <span>Check-in PIN — show this at the counter</span>
+      <strong>${esc(r.checkin_pin)}</strong>
+      <small>Staff verify this PIN when you arrive, then your ₹${r.token_amount_paise/100} token is deducted from the bill. Keep it private — anyone with the PIN can claim the table. It works only once.</small>
+    </div>` : `<p class="muted">Show the reference at the door. We will keep your corner.</p>`}
     <div class="confirmation-actions">
       <button class="btn ghost small" type="button" id="cancelBookingBtn">Cancel booking</button>
       <button class="btn small" type="button" id="bookAnotherBtn">Book another</button>

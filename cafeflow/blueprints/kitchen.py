@@ -1,14 +1,18 @@
 """Kitchen display + counter APIs (B4 role matrix).
+Verified check-in lives here too: owner/manager/cashier only.
 
 kitchen endpoints: owner/manager/kitchen. counter: owner/manager/cashier.
 Cashier cannot open the KDS; kitchen cannot mark cash.
 """
 from flask import Blueprint, jsonify
 
+import core
 import orders as svc
 from ..auth import current_staff, role_required
 from ..db import get_db
-from ..errors import error
+from flask import request
+
+from ..errors import error, json_body
 
 bp = Blueprint("kitchen", __name__)
 KITCHEN = role_required("owner", "manager", "kitchen")
@@ -69,3 +73,26 @@ def mark_cash(order_id):
         return error(str(e), 404)
     except svc.OrderConflictError as e:
         return error(str(e), 409)
+
+
+@bp.get("/api/counter/checkins")
+@COUNTER
+def checkins():
+    """Today's paid bookings awaiting / done check-in (no PIN material)."""
+    return jsonify(core.awaiting_checkins(get_db()))
+
+
+@bp.post("/api/counter/check-in")
+@COUNTER
+def check_in():
+    """Verify booking reference (or phone) + one-time PIN at arrival.
+    Locks the paid token as bill credit; PIN cannot be reused."""
+    data = json_body(request)
+    staff = current_staff() or {}
+    try:
+        return jsonify(core.check_in_reservation(
+            get_db(), reference=data.get("reference"),
+            phone=data.get("phone"), pin=data.get("pin"),
+            staff_username=staff.get("username") or "counter"))
+    except core.CheckinError as e:
+        return error(str(e), e.status)

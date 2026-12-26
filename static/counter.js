@@ -80,6 +80,7 @@ function showReceipt(o, paid) {
         <tr><td>Subtotal</td><td>${rupees(o.subtotal_paise)}</td></tr>
         ${o.discount_paise ? `<tr><td>Coupon ${esc(o.coupon_code || "")}</td><td>−${rupees(o.discount_paise)}</td></tr>` : ""}
         <tr><td>GST</td><td>${rupees(o.gst_paise)}</td></tr>
+        ${o.booking_token_adjustment_paise ? `<tr><td>Booking token adjusted</td><td>−${rupees(o.booking_token_adjustment_paise)}</td></tr>` : ""}
         <tr><td><strong>Total</strong></td><td><strong>${rupees(o.total_paise)}</strong></td></tr>
       </table>
       <div class="rule"></div>
@@ -93,8 +94,43 @@ function showReceipt(o, paid) {
   $("#receiptBox").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-const tryLoad = staffGate(loadBoard);
+async function loadCheckins() {
+  try {
+    const d = await api("/api/counter/checkins");
+    const box = $("#checkinList");
+    if (!d.bookings.length) {
+      box.innerHTML = `<p class="muted">No paid bookings for today.</p>`;
+      return;
+    }
+    box.innerHTML = d.bookings.map((b) => `
+      <div class="checkin-row">
+        <span><strong>${esc(b.table_code || "—")}</strong> · ${esc(b.time)} · ${esc(b.name)}
+          <small>${esc(b.confirmation_code)} · token ${rupees(b.token_amount_paise)}</small></span>
+        <span class="pay-badge ${b.checkin_status === "awaiting" ? "cash" : "paid"}">
+          ${b.checkin_status === "awaiting" ? "AWAITING CHECK-IN"
+            : b.checkin_status === "redeemed" ? "TOKEN IN BILL" : "CHECKED IN"}</span>
+      </div>`).join("");
+  } catch (e) { /* board gate handles auth */ }
+}
+$("#checkinForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const btn = e.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    const r = await post("/api/counter/check-in", f);
+    $("#checkinMsg").textContent = r.message;
+    $("#checkinMsg").className = "form-msg ok";
+    e.target.reset();
+    loadCheckins();
+  } catch (err) {
+    $("#checkinMsg").textContent = err.message;
+    $("#checkinMsg").className = "form-msg err";
+  } finally { btn.disabled = false; }
+});
+
+const tryLoad = staffGate(async () => { await loadBoard(); loadCheckins(); });
 tryLoad().catch(() => {});
 setInterval(() => {
-  if (!$("#board").classList.contains("hidden")) loadBoard().catch(() => {});
+  if (!$("#board").classList.contains("hidden")) { loadBoard().catch(() => {}); loadCheckins(); }
 }, 6000);

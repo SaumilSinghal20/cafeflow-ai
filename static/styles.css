@@ -766,3 +766,12 @@ img{background:#2b2118}
   section{scroll-margin-bottom:6rem}
 }
 .confirmation-card{scroll-margin-top:5.5rem}
+
+/* check-in PIN on booking confirmation */
+.checkin-pin{border:1.5px dashed var(--caramel);background:var(--bone-2);
+  border-radius:12px;padding:1rem 1.1rem;margin:1rem 0;text-align:center}
+.checkin-pin span{display:block;font-size:.78rem;font-weight:700;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.checkin-pin strong{display:block;font-family:var(--serif);font-size:2.4rem;
+  letter-spacing:.35em;margin:.3rem 0;color:var(--ink)}
+.checkin-pin small{color:var(--muted);line-height:1.5}

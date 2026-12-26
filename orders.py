@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_method TEXT NOT NULL,
     subtotal_paise INTEGER NOT NULL,
     discount_paise INTEGER NOT NULL DEFAULT 0,
+    booking_token_adjustment_paise INTEGER NOT NULL DEFAULT 0,
+    reservation_id INTEGER,
     gst_paise INTEGER NOT NULL DEFAULT 0,
     total_paise INTEGER NOT NULL,
     coupon_code TEXT,
@@ -149,6 +151,12 @@ def ensure_order_schema(conn):
     """Create order tables + seed menu/tables if missing. Idempotent;
     safe to run on every app startup (Render free tier reseeds anyway)."""
     conn.executescript(ORDER_SCHEMA)
+    for col, ddl in [("booking_token_adjustment_paise",
+                      "INTEGER NOT NULL DEFAULT 0"),
+                     ("reservation_id", "INTEGER")]:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(orders)")]
+        if col not in cols:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl}")
     for m in core.MENU:
         conn.execute(
             """INSERT OR IGNORE INTO menu_items
@@ -464,6 +472,9 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
     taxable = subtotal - discount
     gst = round(taxable * gst_rate)
     total = taxable + gst
+    # Booking-token credit is resolved inside the write transaction below
+    # (checked-in reservation for this table+phone only). No check-in,
+    # no deduction — a walk-in at the same table gets nothing.
     own_longest = max(i["prep_time_min"] for i, _, _ in line_items)
     estimate = estimate_wait_minutes(conn, own_longest)
 
@@ -482,20 +493,47 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
             d = _order_dict(conn, existing)
             d["idempotent_replay"] = True
             return d, False
+        # Verified check-in credit: first bill for the checked-in
+        # table+phone deducts the paid token, capped at the bill total.
+        # Re-queried under BEGIN IMMEDIATE so two orders cannot both spend it.
+        table_label = conn.execute(
+            "SELECT label FROM cafe_tables WHERE id=?",
+            (session["table_id"],)).fetchone()["label"]
+        credit = conn.execute(
+            """SELECT * FROM reservations
+               WHERE table_code=? AND phone=? AND date=?
+                 AND checkin_status='checked_in'
+                 AND token_status='paid' AND token_credit_order_id IS NULL
+               ORDER BY id LIMIT 1""",
+            (table_label, session["phone"], core.today().isoformat()),
+        ).fetchone()
+        token_adjustment = 0
+        reservation_id = None
+        if credit:
+            token_adjustment = min(int(credit["token_amount_paise"]), total)
+            reservation_id = credit["id"]
+            total -= token_adjustment
         cur = conn.execute(
             """INSERT INTO orders
                (session_id, customer_id, table_id, status, payment_status,
-                payment_method, subtotal_paise, discount_paise, gst_paise,
+                payment_method, subtotal_paise, discount_paise,
+                booking_token_adjustment_paise, reservation_id, gst_paise,
                 total_paise, coupon_code, idempotency_key, estimated_minutes,
                 placed_at, accepted_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (session["id"], session["customer_id"], session["table_id"], status,
              "paid" if paid else ("created" if payment_method == "razorpay"
                                    else "pending"),
-             payment_method, subtotal, discount,
+             payment_method, subtotal, discount, token_adjustment,
+             reservation_id,
              gst, total, offer["coupon_code"] if offer else None,
              idempotency_key, estimate, now, now if paid else None),
         )
+        if reservation_id:
+            conn.execute(
+                """UPDATE reservations SET checkin_status='redeemed',
+                   token_credit_order_id=? WHERE id=?""",
+                (cur.lastrowid, reservation_id))
         order_id = cur.lastrowid
         for item, qty, notes in line_items:
             conn.execute(

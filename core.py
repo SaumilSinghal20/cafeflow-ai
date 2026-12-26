@@ -8,6 +8,7 @@ raises CouponRequiredError without one. Nothing here invents a code.
 """
 import hashlib
 import re
+import secrets
 import sqlite3
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -77,7 +78,15 @@ CREATE TABLE IF NOT EXISTS reservations (
     table_code TEXT,
     token_amount_paise INTEGER NOT NULL DEFAULT 0,
     token_status TEXT NOT NULL DEFAULT 'none',
-    token_payment_id TEXT
+    token_payment_id TEXT,
+    checkin_pin_hash TEXT,
+    checkin_pin_salt TEXT,
+    checkin_status TEXT NOT NULL DEFAULT 'none',
+    checked_in_at TEXT,
+    checked_in_by TEXT,
+    checkin_attempts INTEGER NOT NULL DEFAULT 0,
+    checkin_locked_until TEXT,
+    token_credit_order_id INTEGER
 );
 CREATE TABLE IF NOT EXISTS cafe_settings (
     key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -162,6 +171,14 @@ def init_db(conn):
         ("reservations", "token_amount_paise", "INTEGER NOT NULL DEFAULT 0"),
         ("reservations", "token_status", "TEXT NOT NULL DEFAULT 'none'"),
         ("reservations", "token_payment_id", "TEXT"),
+        ("reservations", "checkin_pin_hash", "TEXT"),
+        ("reservations", "checkin_pin_salt", "TEXT"),
+        ("reservations", "checkin_status", "TEXT NOT NULL DEFAULT 'none'"),
+        ("reservations", "checked_in_at", "TEXT"),
+        ("reservations", "checked_in_by", "TEXT"),
+        ("reservations", "checkin_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("reservations", "checkin_locked_until", "TEXT"),
+        ("reservations", "token_credit_order_id", "INTEGER"),
         ("message_log", "detail", "TEXT NOT NULL DEFAULT ''"),
     ]:
         cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
@@ -393,6 +410,9 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
          code, _now(), hold_expires, confirm_code, source_ip, table_code,
          token_amount_paise, token_status),
     )
+    checkin_pin = None
+    if token_status == "paid":
+        checkin_pin = _issue_checkin_pin(conn, cur.lastrowid)
     if hold_minutes:
         # Routed through messaging provider (mock log in demo; WhatsApp
         # Cloud when env-configured, code never returned there).
@@ -408,11 +428,65 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
               "token_amount_paise": token_amount_paise,
               "token_status": token_status,
               "token_required": token_status == "pending"}
+    if checkin_pin:
+        row = conn.execute("SELECT * FROM reservations WHERE id=?",
+                           (cur.lastrowid,)).fetchone()
+        result.update(_checkin_payload(row, checkin_pin))
     if hold_minutes:
         result["hold_expires_at"] = hold_expires
         result["demo_confirm_code"] = confirm_code  # DEMO ONLY, see above
         result["confirm_within_minutes"] = hold_minutes
     return result
+
+
+# ------------------------------------------------------- verified check-in
+# Paid token -> secret one-time PIN (hashed at rest, shown once to the
+# customer). Staff verify booking ref/phone + PIN at arrival; only then is
+# the token locked as bill credit for that table+phone. Sitting at the
+# table without the PIN earns no deduction. PIN dies on check-in.
+CHECKIN_GRACE_MINUTES = 30      # late arrival window after slot time
+CHECKIN_MAX_ATTEMPTS = 5        # wrong PINs before lockout
+CHECKIN_LOCKOUT_MINUTES = 15
+
+
+class CheckinError(ValueError):
+    """Check-in refused (wrong/reused PIN, expired, locked) -> HTTP 400/409."""
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def _hash_pin(salt, pin):
+    return hashlib.sha256(f"{salt}:{pin}".encode()).hexdigest()
+
+
+def _issue_checkin_pin(conn, reservation_id):
+    """Generate a fresh 6-digit PIN, store only salt+hash, return plaintext
+    once. Caller commits."""
+    pin = f"{secrets.randbelow(900000) + 100000}"
+    salt = secrets.token_hex(8)
+    conn.execute(
+        """UPDATE reservations SET checkin_pin_hash=?, checkin_pin_salt=?,
+           checkin_status='awaiting', checkin_attempts=0,
+           checkin_locked_until=NULL WHERE id=?""",
+        (_hash_pin(salt, pin), salt, reservation_id))
+    return pin
+
+
+def _checkin_payload(row, pin=None):
+    d = {"checkin_status": row["checkin_status"] if "checkin_status" in row.keys() else "none",
+         "booking_reference": row["confirmation_code"],
+         "token_credit_paise": row["token_amount_paise"]}
+    if pin:
+        d["checkin_pin"] = pin
+        # QR-ready string: a QR of this carries ref+PIN; staff can also type both.
+        d["checkin_code"] = f"CAFEFLOW:{row['confirmation_code']}:{pin}"
+        d["checkin_instructions"] = (
+            "Show this PIN at the counter when you arrive. Staff check you "
+            "in and your token is deducted from the bill. Keep it private "
+            "— anyone with the PIN can claim the table.")
+    return d
+
 
 
 def pay_reservation_token(conn, reservation_id, payment_id=None):
@@ -423,23 +497,140 @@ def pay_reservation_token(conn, reservation_id, payment_id=None):
     if not row:
         raise ValueError("Reservation not found.")
     if row["token_status"] == "paid" and row["status"] == "confirmed":
+        # PIN is hashed at rest and shown once; a retry cannot re-show it.
         return {"id": row["id"], "status": "confirmed",
                 "confirmation_code": row["confirmation_code"],
                 "token_status": "paid",
-                "token_amount_paise": row["token_amount_paise"]}
+                "token_amount_paise": row["token_amount_paise"],
+                "checkin_status": row["checkin_status"],
+                "checkin_pin_already_issued": bool(row["checkin_pin_hash"])}
     if row["status"] != "hold" or row["token_status"] != "pending":
         raise ValueError("This reservation is not awaiting a token payment "
                          "(the hold may have expired). Please book again.")
     conn.execute("""UPDATE reservations SET status='confirmed',
                     token_status='paid', token_payment_id=? WHERE id=?""",
                  (payment_id, reservation_id))
+    pin = _issue_checkin_pin(conn, reservation_id)
     conn.commit()
+    row = conn.execute("SELECT * FROM reservations WHERE id=?",
+                       (reservation_id,)).fetchone()
     return {"id": reservation_id, "status": "confirmed",
             "confirmation_code": row["confirmation_code"],
             "date": row["date"], "time": row["time"],
             "party_size": row["party_size"], "table_code": row["table_code"],
             "token_status": "paid",
-            "token_amount_paise": row["token_amount_paise"]}
+            "token_amount_paise": row["token_amount_paise"],
+            **_checkin_payload(row, pin)}
+
+
+def check_in_reservation(conn, reference=None, phone=None, pin=None,
+                         staff_username="staff"):
+    """Staff-verified arrival. Reference (BB-XXXXXX) or booking phone +
+    one-time PIN. On success the token becomes bill credit locked to the
+    reservation's table+phone (redeemed by orders.place_order); the PIN
+    cannot be reused. Wrong PINs count toward a lockout."""
+    expire_stale_holds(conn)
+    pin = str(pin or "").strip()
+    # Accept a scanned QR string CAFEFLOW:BB-XXXXXX:123456 as reference.
+    ref = str(reference or "").strip().upper()
+    if ref.startswith("CAFEFLOW:"):
+        parts = ref.split(":")
+        if len(parts) == 3:
+            ref, pin = parts[1], pin or parts[2]
+    if not pin:
+        raise CheckinError("Enter the customer's check-in PIN.")
+    row = None
+    if ref and ref.replace("+", "").replace(" ", "").isdigit():
+        phone = ref  # staff typed a phone in the reference box
+        ref = ""
+    if ref:
+        row = conn.execute(
+            "SELECT * FROM reservations WHERE confirmation_code=?",
+            (ref,)).fetchone()
+    elif phone:
+        row = conn.execute(
+            """SELECT * FROM reservations WHERE phone=?
+               AND status='confirmed' AND token_status='paid'
+               ORDER BY date, time LIMIT 1""",
+            (str(phone).strip(),)).fetchone()
+    else:
+        raise CheckinError("Enter the booking reference or phone number.")
+    if not row:
+        raise CheckinError("Booking not found. Check the reference or phone.", 404)
+    if row["status"] in ("expired", "cancelled", "no_show"):
+        raise CheckinError(
+            f"This booking is {row['status']} and cannot be checked in. "
+            "No token credit applies.", 409)
+    if row["status"] != "confirmed" or row["token_status"] != "paid":
+        raise CheckinError(
+            "This booking has no paid token to check in against.", 409)
+    if row["checkin_status"] in ("checked_in", "redeemed") or row["checked_in_at"]:
+        raise CheckinError(
+            "This PIN has already been used — the guest is checked in. "
+            "A PIN works only once.", 409)
+    now = cafe_now().replace(tzinfo=None)
+    slot = datetime.fromisoformat(f"{row['date']}T{row['time']}:00")
+    if now.date() < slot.date():
+        raise CheckinError(
+            f"This booking is for {row['date']} at {row['time']}. "
+            "Check-in opens on the booking day.", 409)
+    if now > slot + timedelta(minutes=CHECKIN_GRACE_MINUTES):
+        raise CheckinError(
+            "The check-in window has passed (30-minute grace after the "
+            "slot). Treat as a no-show; no token credit applies.", 409)
+    if row["checkin_locked_until"] and row["checkin_locked_until"] > _now():
+        raise CheckinError(
+            "Too many wrong PIN attempts. Check-in is locked for a few "
+            "minutes — verify the guest's phone number meanwhile.", 429)
+    if not row["checkin_pin_hash"] or not secrets.compare_digest(
+            _hash_pin(row["checkin_pin_salt"] or "", pin),
+            row["checkin_pin_hash"]):
+        attempts = (row["checkin_attempts"] or 0) + 1
+        locked_until = None
+        if attempts >= CHECKIN_MAX_ATTEMPTS:
+            locked_until = (now + timedelta(
+                minutes=CHECKIN_LOCKOUT_MINUTES)).isoformat(timespec="seconds")
+        conn.execute(
+            """UPDATE reservations SET checkin_attempts=?,
+               checkin_locked_until=? WHERE id=?""",
+            (attempts, locked_until, row["id"]))
+        conn.commit()
+        if locked_until:
+            raise CheckinError(
+                "Wrong PIN. Check-in locked for 15 minutes after "
+                f"{CHECKIN_MAX_ATTEMPTS} wrong attempts.", 429)
+        raise CheckinError(
+            f"Wrong PIN. {CHECKIN_MAX_ATTEMPTS - attempts} attempt(s) left "
+            "before lockout.")
+    conn.execute(
+        """UPDATE reservations SET checkin_status='checked_in',
+           checked_in_at=?, checked_in_by=?, checkin_attempts=0,
+           checkin_locked_until=NULL WHERE id=?""",
+        (_now(), staff_username, row["id"]))
+    conn.commit()
+    return {"id": row["id"], "status": "checked_in",
+            "confirmation_code": row["confirmation_code"],
+            "name": row["name"], "phone": row["phone"],
+            "date": row["date"], "time": row["time"],
+            "party_size": row["party_size"], "table_code": row["table_code"],
+            "token_credit_paise": row["token_amount_paise"],
+            "checked_in_by": staff_username,
+            "message": (f"Checked in. ₹{row['token_amount_paise'] // 100} token "
+                        f"credit is locked to table {row['table_code']} and "
+                        "will be deducted from the first bill.")}
+
+
+def awaiting_checkins(conn):
+    """Today's paid bookings staff may check in (no PIN material exposed)."""
+    expire_stale_holds(conn)
+    rows = conn.execute(
+        """SELECT id, name, phone, date, time, party_size, confirmation_code,
+                  table_code, token_amount_paise, checkin_status, checked_in_at
+           FROM reservations
+           WHERE date=? AND status='confirmed' AND token_status='paid'
+           ORDER BY time, id""", (today().isoformat(),)).fetchall()
+    return {"date": today().isoformat(),
+            "bookings": [dict(r) for r in rows]}
 
 
 def cancel_reservation_policy(conn, row):

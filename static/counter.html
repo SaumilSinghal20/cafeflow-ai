@@ -49,6 +49,20 @@
       <h1>Cash, <em>sorted.</em></h1>
       <p class="muted">Pay-at-counter orders waiting for payment, and today's cash total for the owner.</p>
     </div>
+    <section class="checkin-panel" aria-labelledby="checkinTitle">
+      <h3 id="checkinTitle">Guest check-in</h3>
+      <p class="muted">Ask for the booking reference (or phone) and the PIN shown to the guest after token payment. Check-in locks the token credit to their table — without the PIN, no deduction.</p>
+      <form id="checkinForm" class="checkin-form">
+        <label>Booking reference or phone
+          <input name="reference" placeholder="BB-XXXXXX or 98XXXXXXXX" autocomplete="off" required></label>
+        <label>Check-in PIN
+          <input name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                 placeholder="6-digit PIN" autocomplete="one-time-code" required></label>
+        <button class="btn" type="submit">Verify &amp; check in</button>
+      </form>
+      <p class="form-msg" id="checkinMsg" role="status"></p>
+      <div id="checkinList"></div>
+    </section>
     <div class="stat-row" id="statRow"></div>
     <h3 style="margin-bottom:1rem">Waiting for payment</h3>
     <div class="kds-grid" id="pendingGrid"></div>

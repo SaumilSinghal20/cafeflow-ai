@@ -315,6 +315,7 @@ function renderStatus(o) {
     <div class="bill-row"><span class="muted">Subtotal</span><span>${rupees(o.subtotal_paise)}</span></div>
     ${o.discount_paise ? `<div class="bill-row"><span class="muted">Coupon ${esc(o.coupon_code || "")}</span><span>−${rupees(o.discount_paise)}</span></div>` : ""}
     <div class="bill-row"><span class="muted">GST</span><span>${rupees(o.gst_paise)}</span></div>
+    ${o.booking_token_adjustment_paise ? `<div class="bill-row"><span>Booking token adjusted</span><span>−${rupees(o.booking_token_adjustment_paise)}</span></div>` : ""}
     <div class="bill-row total"><span>Total</span><span>${rupees(o.total_paise)}</span></div>`;
 }
 

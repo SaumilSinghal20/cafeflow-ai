@@ -173,3 +173,20 @@ html[data-theme="dark"] .pay-badge.paid{background:#2c5f47;color:#fdf8ec}
 #staffForm{display:grid;grid-template-columns:1fr 1fr 180px auto;gap:.6rem;align-items:end}
 #staffForm input,#staffForm select{width:100%;box-sizing:border-box}
 @media (max-width:720px){#staffForm{grid-template-columns:1fr 1fr}}
+
+/* verified check-in */
+.checkin-panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;
+  padding:1.2rem 1.3rem;margin-bottom:1.4rem}
+.checkin-panel h3{margin:0 0 .3rem}
+.checkin-panel .muted{margin:0 0 1rem;max-width:70ch}
+.checkin-form{display:grid;grid-template-columns:1fr 180px auto;gap:.8rem;align-items:end}
+.checkin-form label{display:block;font-size:.88rem;font-weight:600;color:var(--ink-2)}
+.checkin-form input{width:100%;box-sizing:border-box;margin-top:.4rem;padding:.8rem 1rem;
+  border:1.5px solid var(--line);border-radius:10px;background:var(--bone);
+  color:var(--ink);font-family:var(--sans);font-size:1rem}
+.checkin-form input:focus{outline:none;border-color:var(--green);
+  box-shadow:0 0 0 3px rgba(44,95,71,.18)}
+.checkin-row{display:flex;justify-content:space-between;align-items:center;gap:1rem;
+  padding:.6rem 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.checkin-row small{display:block;color:var(--muted)}
+@media (max-width:720px){.checkin-form{grid-template-columns:1fr}}
