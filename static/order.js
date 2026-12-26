@@ -15,6 +15,7 @@ let tableLabel = (params.get("table") || "").toUpperCase();
 let tableToken = params.get("token") || "";
 let session = null;            // {session_id, table_label, customer, welcome}
 let menuItems = [];
+let saleFeed = { dish_offers: [], coupons: [] };
 let gstRate = 0.05;
 const cart = new Map();        // menu_item_id -> {qty, notes}
 let couponCode = "";
@@ -111,6 +112,7 @@ $("#sessionForm").addEventListener("submit", async (ev) => {
 async function loadMenu() {
   const data = await api("/api/order/menu");
   menuItems = data.items;
+  saleFeed = data.sale || { dish_offers: [], coupons: [] };
   gstRate = data.gst_rate || 0.05;
 }
 
@@ -142,6 +144,7 @@ function showMenu() {
       renderMenu(b.dataset.cat);
     });
   });
+  renderOnOfferRail();
   renderMenu("All");
   showWelcomeHint(c.welcome_coupon ? c : signedInCustomer);
   renderBill();
@@ -159,6 +162,86 @@ function setQty(id, qty) {
   renderBill();
 }
 
+/* On offer today rail: owner dish offers + live coupons pinned above
+   the categories so nobody has to scroll the menu to find the sale. */
+function renderOnOfferRail() {
+  const rail = $("#onOfferRail");
+  if (!rail) return;
+  const dish = saleFeed.dish_offers || [];
+  const coupons = saleFeed.coupons || [];
+  rail.classList.toggle("hidden", !dish.length && !coupons.length);
+  if (!dish.length && !coupons.length) { rail.innerHTML = ""; return; }
+  rail.innerHTML = `
+    <div class="on-offer-head"><h3>On offer today</h3>
+    <p class="muted">Price cuts already applied · coupons at the bill.</p></div>
+    <div class="sale-rail">
+    ${dish.map((d) => `<article class="sale-card" role="listitem">
+      <img src="${esc(d.img || "")}" alt="${esc(d.name)}" loading="lazy" decoding="async">
+      <div class="sale-card-body">
+        <p class="sale-kicker">Dish offer</p>
+        <h3>${esc(d.name)}</h3>
+        <p class="sale-price"><span class="price-strike">${rupees(d.original_price_paise)}</span><strong>${rupees(d.price_paise)}</strong>
+          <span class="sale-save">save ${rupees(d.save_paise)} (${d.save_percent}%)</span></p>
+        <div class="qty-ctrl">
+          <button type="button" data-dec="${d.menu_item_id}" aria-label="Remove one ${esc(d.name)}">−</button>
+          <span class="qty" data-qty-for="${d.menu_item_id}">${qtyOf(d.menu_item_id)}</span>
+          <button type="button" data-inc="${d.menu_item_id}" aria-label="Add one ${esc(d.name)}">+</button>
+        </div>
+      </div></article>`).join("")}
+    ${coupons.map((o) => `<article class="sale-card coupon" role="listitem">
+      <div class="sale-card-body">
+        <p class="sale-kicker">Coupon</p>
+        <h3>${esc(o.terms || o.title)}</h3>
+        <p class="sale-terms">${o.min_order_paise ? `Min order ${rupees(o.min_order_paise)} · ` : ""}one coupon per order</p>
+        <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
+        <button type="button" class="copy-btn dark" data-use-coupon="${esc(o.coupon_code)}">Use at bill</button></div>
+      </div></article>`).join("")}
+    </div>`;
+  rail.querySelectorAll("[data-inc]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = +b.dataset.inc; setQty(id, qtyOf(id) + 1); toggleNote(id);
+    }));
+  rail.querySelectorAll("[data-dec]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = +b.dataset.dec; setQty(id, qtyOf(id) - 1); toggleNote(id);
+    }));
+  rail.querySelectorAll("[data-use-coupon]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const form = $("#couponForm");
+      form.elements.coupon.value = b.dataset.useCoupon;
+      form.requestSubmit();
+      $("#checkout").scrollIntoView({ behavior: "smooth" });
+    }));
+}
+function updateOfferHint(lines, subtotal) {
+  const hint = $("#offerHint");
+  if (!hint) return;
+  let text = "";
+  const offers = saleFeed.coupons || [];
+  if (subtotal > 0 && offers.length) {
+    const scored = offers.map((o) => {
+      const type = o.eligible_type || "all";
+      const elig = lines.reduce((s, l) => {
+        const ok = type === "all"
+          || (type === "items" && (o.eligible_item_ids || []).includes(l.item.id))
+          || (type === "categories" && (o.eligible_categories || [])
+              .some((c) => c.toLowerCase() === String(l.item.category || "").toLowerCase()));
+        return ok ? s + l.item.price_paise * l.qty : s;
+      }, 0);
+      return { o, elig };
+    }).filter((x) => x.elig > 0)
+      .sort((a, b) => (a.o.min_order_paise || 0) - (b.o.min_order_paise || 0));
+    const ready = scored.find((x) => subtotal >= (x.o.min_order_paise || 0));
+    if (ready && couponCode !== ready.o.coupon_code) {
+      text = `Your order qualifies for ${ready.o.coupon_code} — ${ready.o.terms || ready.o.title}. Apply it above (one coupon per order).`;
+    } else if (!ready && scored.length) {
+      const more = (scored[0].o.min_order_paise || 0) - subtotal;
+      if (more > 0) text = `Add ${rupees(more)} more to use ${scored[0].o.coupon_code} (${scored[0].o.terms || scored[0].o.title}).`;
+    }
+  }
+  hint.textContent = text;
+  hint.classList.toggle("hidden", !text);
+}
 function renderMenu(cat) {
   const items = menuItems.filter((m) => cat === "All" || m.category === cat)
     .sort((a, b) => (b.highlighted ? 1 : 0) - (a.highlighted ? 1 : 0));
@@ -166,7 +249,7 @@ function renderMenu(cat) {
     <article class="order-item">
       <img src="${esc(m.img)}" alt="${esc(m.name)}" loading="lazy">
       <div>
-        <h3>${m.veg ? '<span class="veg-dot" title="Vegetarian"></span>' : ""}${esc(m.name)}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}</h3>
+        <h3>${m.veg ? '<span class="veg-dot" title="Vegetarian"></span>' : ""}${esc(m.name)}${m.offer_price_paise ? `<span class="offer-badge">On offer</span>` : ""}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}</h3>
         <p class="desc">${esc(m.description || "")}</p>
         <p class="meta">${esc(m.category)} · about ${m.prep_time_min} min${m.tag ? " · " + esc(m.tag) : ""}</p>
         <input class="note-input ${qtyOf(m.id) ? "" : "hidden"}" data-note-for="${m.id}"
@@ -210,6 +293,7 @@ function cartLines() {
 function renderBill(serverOrder) {
   const lines = cartLines();
   const subtotal = lines.reduce((s, l) => s + l.item.price_paise * l.qty, 0);
+  updateOfferHint(lines, subtotal);
   const gst = Math.round(subtotal * gstRate);
   $("#billLines").innerHTML = lines.length ? `
     ${lines.map((l) => `<div class="bill-row"><span>${l.qty} × ${esc(l.item.name)}</span>

@@ -715,6 +715,40 @@ function syncRulesWidget(scope) {
     l.classList.toggle("hidden", q && !l.dataset.itemName.includes(q)));
   const terms = box.querySelector("[data-r-terms]");
   if (terms) terms.textContent = "Customer sees: " + clientTerms(collectRules(scope, true));
+  if (scope === "builder") renderSalePreviewCoupon();
+}
+/* Customer-facing sale-strip preview (admin): mirrors the homepage
+   card so the owner sees exactly how visible the offer will be. */
+function renderSalePreviewCoupon() {
+  const box = $("#salePreviewCoupon");
+  if (!box) return;
+  const code = ($("#couponBuilderForm")?.elements.coupon_code?.value || "").trim().toUpperCase();
+  const r = collectRules("builder", true);
+  box.innerHTML = `<div class="sale-rail" style="padding:.4rem 0">
+    <article class="sale-card coupon"><div class="sale-card-body">
+      <p class="sale-kicker">Coupon · On offer today</p>
+      <h3>${esc(clientTerms(r))}</h3>
+      <p class="sale-terms">Homepage strip · Offers section · QR menu rail</p>
+      <div class="offer-code"><span class="code">${esc(code || "YOURCODE")}</span></div>
+    </div></article></div>`;
+}
+function renderSalePreviewDish(item, offerRupees) {
+  const box = $("#salePreviewDish");
+  if (!box || !item) return;
+  const price = Number(offerRupees);
+  if (!price || price >= item.price_rupees) {
+    box.innerHTML = `<p class="muted small">Enter an offer price below ₹${item.price_rupees} for ${esc(item.name)} to preview its sale card.</p>`;
+    return;
+  }
+  const save = item.price_rupees - price;
+  box.innerHTML = `<div class="sale-rail" style="padding:.4rem 0">
+    <article class="sale-card"><div class="sale-card-body">
+      <p class="sale-kicker">Dish offer · On offer today</p>
+      <h3>${esc(item.name)}</h3>
+      <p class="sale-price"><span class="price-strike">₹${item.price_rupees}</span><strong>₹${price}</strong>
+        <span class="sale-save">save ₹${save} (${Math.round(save * 100 / item.price_rupees)}%)</span></p>
+      <p class="sale-terms">Homepage strip · menu top · QR menu rail · no code needed</p>
+    </div></article></div>`;
 }
 function clientTerms(r) {
   if (!r) return "";
@@ -789,6 +823,12 @@ async function loadMenuManager() {
     menuManagerData = await api("/api/owner/menu-manager");
   } catch { return; }
   renderRulesWidgets();
+  renderSalePreviewCoupon();
+  const codeInput = $("#couponBuilderForm")?.elements.coupon_code;
+  if (codeInput && !codeInput._previewBound) {
+    codeInput._previewBound = true;
+    codeInput.addEventListener("input", renderSalePreviewCoupon);
+  }
   renderCouponList();
   renderMenuManager();
   renderHighlightList();
@@ -863,6 +903,12 @@ function renderMenuManager() {
           `${r.item_name} highlighted (${r.badge_text}) till ${r.ends_on}.`, true);
         loadMenuManager();
       } catch (e) { msg($("#highlightMsg"), e.message, false); }
+    }));
+  box.querySelectorAll("[data-offer-price]").forEach((inp) =>
+    inp.addEventListener("input", () => {
+      const item = (menuManagerData?.items || [])
+        .find((m) => m.id === Number(inp.dataset.offerPrice));
+      renderSalePreviewDish(item, inp.value);
     }));
   box.querySelectorAll("[data-dish-offer]").forEach((b) =>
     b.addEventListener("click", async () => {

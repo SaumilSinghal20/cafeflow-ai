@@ -110,6 +110,7 @@ def cafe():
                         "token_large_paise": int(core.get_setting(db, "token_large_paise"))},
                     "welcome_coupon": core.welcome_settings(db),
                     "offers": core.list_public_offers(db),
+                    "sale": coupon_svc.sale_feed(db),
                     "time_slots": core.TIME_SLOTS})
 
 
@@ -149,7 +150,12 @@ def banner_svg(template_id):
 
 @bp.get("/api/offers")
 def offers():
-    return jsonify({"offers": core.list_public_offers(get_db())})
+    import coupons as coupon_svc
+    db = get_db()
+    sale = coupon_svc.sale_feed(db)
+    return jsonify({"offers": sale["coupons"],
+                    "dish_offers": sale["dish_offers"],
+                    "sale": sale})
 
 
 @bp.get("/api/availability")

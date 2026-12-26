@@ -68,7 +68,7 @@
     </div>
     <aside class="hero-panel" aria-label="Cafe right now">
       <p class="hero-panel-row"><span class="pulse-dot" id="openDot" aria-hidden="true"></span><strong id="pulseOpen">Open 10 AM – 11 PM</strong></p>
-      <p class="hero-panel-row offer" id="heroOffer">Fresh coffee, warm croissants, quiet corners.</p>
+      <p class="hero-panel-row offer"><a id="heroOffer" href="#offers">Fresh coffee, warm croissants, quiet corners.</a></p>
       <p class="hero-panel-row muted-light" id="pulseSlots">Reserve your corner in under a minute</p>
       <div id="themeSpotlight" class="theme-spotlight hidden"></div>
       <p class="hero-panel-row muted-light">Open 10 AM – 11 PM · Free Wi-Fi · Fresh bakes daily</p>
@@ -78,6 +78,16 @@
 </section>
 
 <main>
+  <!-- ---------------------------------------------- SALE STRIP (live offers) -->
+  <section id="saleStrip" class="sale-strip hidden" aria-label="Offers running today">
+    <div class="sale-strip-head">
+      <p class="eyebrow">On offer today</p>
+      <button type="button" class="sale-dismiss" id="saleDismiss"
+              aria-label="Hide offers for this visit">×</button>
+    </div>
+    <div class="sale-rail" id="saleRail" role="list"></div>
+  </section>
+
   <!-- ------------------------------------------------------- FLOOR PLAN -->
   <section id="floor" class="section floor-section">
     <div class="section-head reveal">
@@ -189,6 +199,7 @@
           <button class="btn ghost small" type="button" id="preorderCouponApply">Apply</button>
         </div>
         <p class="form-note">One coupon per booking — applying another code replaces the first.</p>
+        <p class="offer-hint hidden" id="preorderOfferHint" role="status"></p>
         <p class="form-msg" id="preorderCouponMsg" role="status"></p>
         <div id="preorderSummary" class="preorder-summary" aria-live="polite"></div>
         <p class="refund-copy">Food payment is non-refundable. Cancelling the booking does not refund the food payment.</p>
@@ -258,6 +269,7 @@
       <button type="button" class="menu-tab" data-filter="Bakes &amp; Desserts">Bakes &amp; Desserts</button>
       <button type="button" class="menu-tab" data-filter="All-Day Kitchen">All-Day Kitchen</button>
     </div>
+    <div id="onOfferRail" class="on-offer-rail hidden" aria-label="Dishes on offer today"></div>
     <div id="menuRail" class="menu-rail" aria-label="Menu chapters, scroll horizontally"></div>
     <div class="rail-progress" aria-hidden="true"><span id="railProgress"></span></div>
   </section>

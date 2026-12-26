@@ -143,10 +143,14 @@ class TestPaymentsPhase(ApiTestBase):
         self.assertEqual(r.status_code, 201, r.json)
         paid = self.pay(r.json["checkout_id"])
         pin = paid.json["checkin_pin"]
-        # Move reservation to today so check-in + deduction apply.
+        # Move reservation to today, slot 10 min ago (inside 30-min
+        # check-in grace at any time of day) so deduction applies.
+        from datetime import timedelta as _td
+        slot = (core.cafe_now() - _td(minutes=10)).strftime("%H:%M")
         conn = core.connect(self.db_path)
-        conn.execute("UPDATE reservations SET date=? WHERE id=?",
-                     (core.today().isoformat(), r.json["reservation_id"]))
+        conn.execute("UPDATE reservations SET date=?, time=? WHERE id=?",
+                     (core.today().isoformat(), slot,
+                      r.json["reservation_id"]))
         conn.commit(); conn.close()
         self.login()
         ci = self.client.post("/api/counter/check-in", json={

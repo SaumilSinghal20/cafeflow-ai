@@ -236,8 +236,11 @@ def order_menu(conn):
         items.append(d)
     # Highlighted dish first (QR menu top), then category order.
     items.sort(key=lambda d: (0 if d.get("highlighted") else 1,))
+    sale = coupons.sale_feed(conn)
+    for d in sale["dish_offers"]:
+        d["img"] = photo_cdn_url(d.get("img"))
     return {"items": items, "gst_rate": GST_RATE_DEFAULT,
-            "highlight": hl,
+            "highlight": hl, "sale": sale,
             "note": "Prices exclude GST; GST added at checkout."}
 
 

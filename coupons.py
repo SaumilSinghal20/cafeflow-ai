@@ -749,6 +749,52 @@ def active_dish_offers(conn, on=None):
     return out
 
 
+def sale_feed(conn, on=None):
+    """Customer-facing sale surfacing feed: live dish offers (enriched
+    with dish name/photo/prices) + live public coupons with eligible
+    dish names resolved. One payload drives the homepage sale strip,
+    hero pill, offers cards, menu/QR 'On offer today' rail and the
+    checkout near-minimum hint, so an owner offer is impossible to
+    miss without scrolling the menu. Empty lists = no strip rendered."""
+    ensure_coupon_schema(conn)
+    items = {m["id"]: m for m in menu_items(conn)}
+    hl = active_highlight(conn, on)
+    dish_offers = []
+    for item_id, offer in active_dish_offers(conn, on).items():
+        item = items.get(item_id)
+        if not item or offer["offer_price_paise"] >= item["price_paise"]:
+            continue
+        save = item["price_paise"] - offer["offer_price_paise"]
+        dish_offers.append({
+            "kind": "dish_offer",
+            "id": offer["id"],
+            "menu_item_id": item_id,
+            "name": item["name"],
+            "category": item["category"],
+            "img": item.get("img"),
+            "price_paise": offer["offer_price_paise"],
+            "original_price_paise": item["price_paise"],
+            "save_paise": save,
+            "save_percent": round(save * 100 / item["price_paise"]),
+            "starts_on": offer["starts_on"],
+            "ends_on": offer["ends_on"],
+            "highlighted": bool(hl and hl["menu_item_id"] == item_id),
+            "highlight_badge": hl["badge_text"]
+            if hl and hl["menu_item_id"] == item_id else None,
+        })
+    dish_offers.sort(key=lambda d: (-d["save_percent"], d["name"]))
+    coupons_out = []
+    for o in core.list_public_offers(conn):
+        d = dict(o)
+        d["kind"] = "coupon"
+        d["eligible_item_names"] = [
+            items[i]["name"] for i in (d.get("eligible_item_ids") or [])
+            if i in items]
+        coupons_out.append(d)
+    return {"dish_offers": dish_offers, "coupons": coupons_out,
+            "has_sale": bool(dish_offers or coupons_out)}
+
+
 def effective_item(conn, item, offers_map=None, highlight=False):
     """Menu item dict with dish-offer price + highlight badge applied.
     price_paise = what customer pays; original_price_paise = list price."""

@@ -64,6 +64,7 @@
   <section id="stepMenu" class="hidden">
     <p class="demo-note" id="welcomeNote"></p>
     <div id="usualBox"></div>
+    <div id="onOfferRail" class="on-offer-rail hidden" aria-label="Dishes on offer today"></div>
     <div class="cat-tabs" id="catTabs" role="tablist" aria-label="Menu categories"></div>
     <div id="menuList"></div>
 
@@ -77,6 +78,7 @@
         <button class="btn ghost small" type="submit">Apply</button>
       </form>
       <p class="form-note">One coupon per order — applying another code replaces the first.</p>
+      <p class="offer-hint hidden" id="offerHint" role="status"></p>
       <p class="form-msg" id="couponMsg"></p>
       <div class="pay-choices" role="radiogroup" aria-label="Payment method">
         <button type="button" class="pay-choice selected" data-pay="online_mock" role="radio" aria-checked="true">

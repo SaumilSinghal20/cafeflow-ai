@@ -844,3 +844,58 @@ html[data-theme="dark"] .banner-svg{border-color:var(--line)}
 .price-strike{text-decoration:line-through;opacity:.6;margin-right:.35rem}
 .offer-terms{font-weight:600}
 .theme-spotlight a{color:inherit;text-decoration:underline}
+
+/* Sale surfacing: strip under hero, offer cards, on-offer rail.
+   Solid surfaces + hairlines only — no gradients, no sticker badges. */
+#heroOffer{color:inherit;text-decoration:none;border-bottom:1px solid rgba(233,196,106,.55)}
+#heroOffer:hover{border-bottom-color:var(--butter)}
+.sale-strip{padding:2.2rem var(--pad) .4rem;background:var(--bone)}
+.sale-strip-head{display:flex;justify-content:space-between;align-items:center;max-width:1240px;margin:0 auto}
+.sale-strip-head .eyebrow{margin:0}
+.sale-dismiss{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
+  background:var(--paper);color:var(--ink);font-size:1.25rem;line-height:1;cursor:pointer;flex:none}
+.sale-dismiss:hover{border-color:var(--caramel);color:var(--caramel)}
+.sale-rail{display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x mandatory;
+  padding:1.1rem .1rem 1.4rem;max-width:1240px;margin:0 auto;scrollbar-width:none}
+.sale-rail::-webkit-scrollbar{display:none}
+.sale-card{flex:0 0 min(340px,86vw);scroll-snap-align:start;display:flex;gap:1rem;
+  background:var(--paper);border:1px solid var(--line);border-radius:12px;
+  padding:1rem;align-items:flex-start;min-width:0}
+.sale-card img{width:84px;height:84px;object-fit:cover;border-radius:9px;flex:none;background:var(--espresso)}
+.sale-card-body{min-width:0}
+.sale-kicker{margin:0 0 .25rem;font-size:.68rem;font-weight:700;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--caramel)}
+.sale-card h3{font-size:1.22rem;line-height:1.15;overflow-wrap:anywhere}
+.sale-price{margin:.45rem 0 .2rem;font-size:1.05rem}
+.sale-save{color:var(--green);font-weight:700;font-size:.88rem;margin-left:.35rem}
+html[data-theme="dark"] .sale-save{color:var(--green-2)}
+.sale-terms{margin:.25rem 0 .6rem;color:var(--muted);font-size:.88rem}
+.sale-cta{display:inline-block;margin:.35rem .9rem 0 0;font-weight:700;font-size:.92rem;
+  color:var(--green);text-decoration:none;border-bottom:2px solid var(--butter);padding-bottom:.1rem}
+.sale-cta.quiet{color:var(--muted);border-bottom-color:var(--line)}
+.sale-cta.light{color:var(--butter)}
+.sale-cta.as-btn{background:none;border:0;border-bottom:2px solid var(--butter);
+  font-family:var(--sans);cursor:pointer;padding:0 0 .1rem}
+.sale-card .offer-code{margin:.4rem 0}
+.sale-card .offer-code .code{border-color:var(--caramel);color:var(--caramel);padding:.35rem .8rem;font-size:.95rem}
+.copy-btn.dark{border-color:var(--line);color:var(--ink)}
+.copy-btn.dark:hover{background:var(--green);color:#fdf8ec}
+.on-offer-rail{margin:0 0 1.6rem}
+.on-offer-head{display:flex;gap:1rem;align-items:baseline;flex-wrap:wrap}
+.on-offer-head h3{font-size:1.6rem}
+.on-offer-head p{margin:0}
+.on-offer-rail .sale-rail{max-width:none;padding-bottom:.6rem}
+.offers-rail{max-width:none;margin-bottom:1rem}
+.offers-band .sale-card{background:#fdf8ec;color:#221610;border-color:rgba(242,231,211,.4)}
+.offers-band .sale-terms{color:#6f5d47}
+.offers-band .sale-save{color:#1d4633}
+.offer-badge{display:inline-block;padding:.12rem .5rem;border:1px solid var(--green);
+  border-radius:999px;font-size:.72rem;font-weight:700;color:var(--green);margin-left:.4rem}
+.offer-hint{border:1px solid var(--caramel);border-radius:10px;padding:.7rem .9rem;
+  background:var(--bone);font-weight:600;margin:.7rem 0}
+@media(max-width:420px){
+  .sale-card{flex-basis:88vw;padding:.85rem;gap:.8rem}
+  .sale-card img{width:68px;height:68px}
+  .sale-card h3{font-size:1.08rem}
+}
+.offers-band .sale-card .sale-cta{color:#1d4633}

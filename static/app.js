@@ -249,7 +249,7 @@ function renderMenu() {
         <h3>${esc(ch.title)}</h3>
         <p class="chapter-intro">${esc(ch.intro)}</p>
         ${items.map((m) => `<div class="menu-row">
-          <div><h4>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}${m.tag ? ` <span class="notes">· ${esc(m.tag)}</span>` : ""}</h4>
+          <div><h4>${m.veg ? '<span class="veg-badge" title="Vegetarian" aria-label="Vegetarian"></span>' : ""}${esc(m.item)}${m.offer_price_paise ? `<span class="offer-badge">On offer</span>` : ""}${m.highlighted ? `<span class="highlight-badge">${esc(m.highlight_badge || "Highlighted")}</span>` : ""}${m.tag ? ` <span class="notes">· ${esc(m.tag)}</span>` : ""}</h4>
           <p>${esc(m.desc || "")}</p><p class="notes">${esc(menuNote(m))}</p></div>
           <span class="menu-price">${m.offer_price_paise ? `<span class="price-strike">₹${m.original_price}</span>` : ""}₹${m.price}</span>${addButton(m.item)}
         </div>`).join("")}
@@ -334,7 +334,7 @@ async function loadCafe() {
   window._highlight = data.highlight || null;
   renderHighlightSignature(data.highlight);
   renderMenu();
-  renderOffers(data.offers);
+  renderOffers(data.offers, data.sale);
   $("#timeSelect").innerHTML = data.time_slots.map((t) => `<option>${t}</option>`).join("");
   const dateInput = document.querySelector('#reserveForm input[name="date"]');
   // Cafe time (IST), not UTC: at 3 AM IST the UTC date is still yesterday,
@@ -550,6 +550,39 @@ function bookingTokenPaise(date, party, hasFood) {
   const pol = window._bookingPolicy || { token_small_paise: 30000, token_large_paise: 50000 };
   return party <= 4 ? pol.token_small_paise : pol.token_large_paise;
 }
+/* Checkout offer hint: cart qualifies for a live coupon, or is near
+   its minimum order. Eligible subtotal mirrors server rules. */
+function eligibleSubtotal(offer, lines) {
+  const type = offer.eligible_type || "all";
+  return lines.reduce((s, l) => {
+    const ok = type === "all"
+      || (type === "items" && (offer.eligible_item_ids || []).includes(l.item.id))
+      || (type === "categories" && (offer.eligible_categories || [])
+          .some((c) => c.toLowerCase() === String(l.item.category || "").toLowerCase()));
+    return ok ? s + l.item.price_paise * l.qty : s;
+  }, 0);
+}
+function updateOfferHint(lines, subtotal) {
+  const hint = $("#preorderOfferHint");
+  if (!hint) return;
+  const offers = window._offers || [];
+  let text = "";
+  if (subtotal > 0 && offers.length) {
+    const scored = offers.map((o) => ({ o, elig: eligibleSubtotal(o, lines) }))
+      .filter((x) => x.elig > 0)
+      .sort((a, b) => (a.o.min_order_paise || 0) - (b.o.min_order_paise || 0));
+    const ready = scored.find((x) => subtotal >= (x.o.min_order_paise || 0));
+    if (ready && appliedCoupon !== ready.o.coupon_code) {
+      text = `Your order qualifies for ${ready.o.coupon_code} — ${ready.o.terms || ready.o.title}. Apply it above (one coupon per booking).`;
+    } else if (!ready && scored.length) {
+      const near = scored[0];
+      const more = (near.o.min_order_paise || 0) - subtotal;
+      if (more > 0) text = `Add ${money(more)} more to use ${near.o.coupon_code} (${near.o.terms || near.o.title}).`;
+    }
+  }
+  hint.textContent = text;
+  hint.classList.toggle("hidden", !text);
+}
 function updatePreorderSummary() {
   const box = $("#preorderSummary");
   const submitBtn = $("#reserveSubmit");
@@ -580,6 +613,7 @@ function updatePreorderSummary() {
     rows.push(`<div class="summary-row"><span>GST (${Math.round(preorderGstRate * 100)}%)</span><span>${money(gst)}</span></div>`);
     rows.push(`<div class="summary-row"><span>${NO_TABLE_CHARGE_COPY}</span><span>${money(0)}</span></div>`);
   }
+  updateOfferHint(lines, subtotal);
   box.innerHTML = rows.length
     ? rows.join("") +
       `<div class="summary-row total"><span>Payable now</span><span>${money(payable)}${unknownCoupon ? " *" : ""}</span></div>` +
@@ -611,22 +645,121 @@ function applyPreorderCoupon() {
   input.value = appliedCoupon;
   updatePreorderSummary();
 }
-function renderOffers(offers) {
+/* --------------------------------- sale surfacing (offers impossible
+   to miss): strip under hero, hero pill, offers cards, menu rail.
+   Data: /api/cafe sale feed {dish_offers, coupons}. No live offers =
+   no strip, hero keeps its quiet line. Classy: hairlines, serif,
+   real photos — no stickers or gradients. */
+function saleDishCard(d, cta) {
+  return `<article class="sale-card" role="listitem">
+    <img src="${esc(photoFor(d.img))}" alt="${esc(d.name)}" loading="lazy" decoding="async">
+    <div class="sale-card-body">
+      <p class="sale-kicker">Dish offer${d.highlighted ? " · " + esc(d.highlight_badge || "Owner's pick") : ""}</p>
+      <h3>${esc(d.name)}</h3>
+      <p class="sale-price"><span class="price-strike">${money(d.original_price_paise)}</span><strong>${money(d.price_paise)}</strong>
+        <span class="sale-save">save ${money(d.save_paise)} (${d.save_percent}%)</span></p>
+      <p class="sale-terms">Till ${esc(humanDate(d.ends_on))} · no code needed, price already cut</p>
+      ${cta || `<a class="sale-cta" href="#menu">See it on the menu</a>
+      <a class="sale-cta quiet" href="#reserve">Reserve &amp; pre-order</a>`}
+    </div></article>`;
+}
+function saleCouponCard(o, cta) {
+  const eligible = o.eligible_type === "items" && (o.eligible_item_names || []).length
+    ? `On ${o.eligible_item_names.join(", ")}`
+    : o.eligible_type === "categories" && (o.eligible_categories || []).length
+      ? `On ${o.eligible_categories.join(", ")}` : "On the whole menu";
+  return `<article class="sale-card coupon" role="listitem">
+    <div class="sale-card-body">
+      <p class="sale-kicker">Coupon</p>
+      <h3>${esc(o.terms || o.title)}</h3>
+      <p class="sale-terms">${esc(eligible)}${o.min_order_paise ? ` · min order ${money(o.min_order_paise)}` : ""}${o.max_discount_paise ? ` · up to ${money(o.max_discount_paise)} off` : ""} · till ${esc(humanDate(o.ends_on))}</p>
+      <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
+      <button type="button" class="copy-btn dark" data-copy="${esc(o.coupon_code)}">Copy code</button></div>
+      ${cta || `<a class="sale-cta" href="#reserve">Reserve &amp; use it</a>`}
+    </div></article>`;
+}
+function bindCopyButtons(root) {
+  (root || document).querySelectorAll("[data-copy]").forEach((b) => {
+    if (b._bound) return; b._bound = true;
+    b.addEventListener("click", () => copyCode(b.dataset.copy));
+  });
+}
+function renderSale(sale) {
+  const dish = (sale && sale.dish_offers) || [];
+  const coupons = (sale && sale.coupons) || window._offers || [];
+  window._sale = { dish_offers: dish, coupons };
+  const strip = $("#saleStrip");
+  const dismissBtn = $("#saleDismiss");
+  if (dismissBtn && !dismissBtn._bound) {
+    dismissBtn._bound = true;
+    dismissBtn.addEventListener("click", () => {
+      try { sessionStorage.setItem("cafeflow-sale-dismissed", "1"); } catch { /* ignore */ }
+      strip.classList.add("hidden");
+    });
+  }
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem("cafeflow-sale-dismissed") === "1"; } catch { /* private mode */ }
+  if (strip) {
+    const show = (dish.length || coupons.length) && !dismissed;
+    strip.classList.toggle("hidden", !show);
+    if (show) {
+      $("#saleRail").innerHTML =
+        dish.map((d) => saleDishCard(d)).join("") +
+        coupons.map((o) => saleCouponCard(o)).join("");
+      bindCopyButtons(strip);
+    }
+  }
+  const hero = $("#heroOffer");
+  if (hero) {
+    if (dish.length) {
+      const d = dish[0];
+      hero.textContent = `Sale: ${d.name} ${money(d.price_paise)}, was ${money(d.original_price_paise)} — till ${humanDate(d.ends_on)}`;
+      hero.href = "#offers";
+    } else if (coupons.length) {
+      const o = coupons[0];
+      hero.textContent = `${o.terms || o.title} — code ${o.coupon_code} (till ${humanDate(o.ends_on)})`;
+      hero.href = "#offers";
+    } else {
+      hero.textContent = "Fresh coffee, warm croissants, quiet corners.";
+      hero.href = "#menu";
+    }
+  }
+  renderOnOfferRail(dish);
+}
+function renderOnOfferRail(dish) {
+  const rail = $("#onOfferRail");
+  if (!rail) return;
+  rail.classList.toggle("hidden", !dish.length);
+  rail.innerHTML = dish.length ? `
+    <div class="on-offer-head"><h3>On offer today</h3>
+    <p class="muted">Owner's price cuts — already applied, no code needed.</p></div>
+    <div class="sale-rail">${dish.map((d) => {
+      const item = MENU.find((m) => m.item === d.name);
+      return saleDishCard(d, item
+        ? `<button type="button" class="sale-cta as-btn" data-add="${esc(d.name)}">Add to your list</button>`
+        : `<a class="sale-cta" href="#reserve">Reserve &amp; pre-order</a>`);
+    }).join("")}</div>` : "";
+  bindAddButtons();
+}
+function renderOffers(offers, sale) {
   window._offers = offers || [];
-  $("#offersGrid").innerHTML = offers.length ? offers.map((o) =>
-    `<div class="offer-row"><h3>${esc(o.title)}</h3>
+  const dish = (sale && sale.dish_offers) || [];
+  $("#offersGrid").innerHTML = (dish.length || (offers || []).length)
+    ? (dish.length ? `<div class="sale-rail offers-rail">${dish.map((d) => saleDishCard(d,
+        `<a class="sale-cta light" href="#reserve">Reserve &amp; pre-order</a>`)).join("")}</div>` : "") +
+      (offers || []).map((o) => `
+    <div class="offer-row"><h3>${esc(o.title)}</h3>
      ${o.terms ? `<p class="offer-terms">${esc(o.terms)}</p>` : ""}
      <div class="offer-code"><span class="code">${esc(o.coupon_code)}</span>
      <button type="button" class="copy-btn" data-copy="${esc(o.coupon_code)}">Copy code</button></div>
-     <small>Valid till ${esc(humanDate(o.ends_on))} · one coupon per bill · code set by the owner, never by the system</small></div>`).join("")
+     <small>${esc(o.eligible_type === "items" && (o.eligible_item_names || []).length
+       ? "On " + o.eligible_item_names.join(", ")
+       : o.eligible_type === "categories" && (o.eligible_categories || []).length
+         ? "On " + o.eligible_categories.join(", ") : "On the whole menu")}${o.min_order_paise ? ` · min order ${money(o.min_order_paise)}` : ""}${o.max_discount_paise ? ` · up to ${money(o.max_discount_paise)} off` : ""} · valid till ${esc(humanDate(o.ends_on))} · one coupon per bill · code set by the owner, never by the system</small>
+     <a class="sale-cta light" href="#reserve">Reserve &amp; use it</a></div>`).join("")
     : `<div class="offer-row"><h3>No live offers right now.</h3><small>The Spanish latte is still here.</small></div>`;
-  document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(b.dataset.copy); toast(`Code ${b.dataset.copy} copied`); }
-    catch { toast(`Your code is ${b.dataset.copy}`); }
-  }));
-  $("#heroOffer").textContent = offers.length
-    ? `${offers[0].terms || offers[0].title} — code ${offers[0].coupon_code} (till ${humanDate(offers[0].ends_on)})`
-    : "Fresh coffee, warm croissants, quiet corners.";
+  bindCopyButtons($("#offersGrid"));
+  renderSale(sale || { dish_offers: [], coupons: offers || [] });
 }
 function istNowMinutes() {
   if (window.__mockIstMinutes != null) return window.__mockIstMinutes;
