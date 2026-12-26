@@ -19,6 +19,10 @@ let saleFeed = { dish_offers: [], coupons: [] };
 let gstRate = 0.05;
 const cart = new Map();        // menu_item_id -> {qty, notes}
 let couponCode = "";
+let couponPreview = null;      // server-priced bill for couponCode + cart
+let couponPreviewKey = "";     // cart/code signature couponPreview belongs to
+let couponPreviewSeq = 0;      // ignore stale preview responses
+let couponChecking = false;
 let paymentMethod = "online_mock";
 let razorpayEnabled = false;   // B4: true only when server has Razorpay keys
 let idempotencyKey = null;     // one per checkout attempt; reset after success
@@ -160,6 +164,7 @@ function setQty(id, qty) {
     el.textContent = entry.qty;
   });
   renderBill();
+  if (couponCode) refreshCouponPreview();
 }
 
 /* On offer today rail: owner dish offers + live coupons pinned above
@@ -290,46 +295,144 @@ function cartLines() {
   })).filter((l) => l.item && l.qty > 0);
 }
 
+function couponCartKey(code = couponCode) {
+  return code + "|" + cartLines()
+    .map((l) => `${l.item.id}:${l.qty}`).sort().join(",");
+}
+
+function syncCouponButtons() {
+  const input = $("#couponForm")?.elements.coupon;
+  const applyBtn = $("#couponApplyBtn");
+  const removeBtn = $("#couponRemoveBtn");
+  if (!input || !applyBtn || !removeBtn) return;
+  const entered = input.value.trim().toUpperCase();
+  const applied = !!couponCode && entered === couponCode && !!couponPreview
+    && couponPreviewKey === couponCartKey();
+  applyBtn.textContent = couponChecking ? "Checking…"
+    : applied ? "Applied ✓" : "Apply";
+  applyBtn.classList.toggle("applied", applied);
+  applyBtn.disabled = couponChecking;
+  removeBtn.classList.toggle("hidden", !couponCode);
+  removeBtn.disabled = couponChecking;
+  const placeBtn = $("#placeOrderBtn");
+  if (placeBtn) placeBtn.disabled = couponChecking;
+}
+
+async function refreshCouponPreview() {
+  if (!couponCode || !session) return null;
+  const lines = cartLines();
+  const key = couponCartKey();
+  if (!lines.length) {
+    couponCode = ""; couponPreview = null; couponPreviewKey = "";
+    const m = $("#couponMsg");
+    m.textContent = "Coupon removed — add an item, then apply it again.";
+    m.className = "form-msg err";
+    $("#couponForm").elements.coupon.value = "";
+    renderBill();
+    return null;
+  }
+  const seq = ++couponPreviewSeq;
+  couponChecking = true;
+  syncCouponButtons();
+  renderBill();
+  try {
+    const preview = await post("/api/order/coupon-preview", {
+      session_id: session.session_id,
+      items: lines.map((l) => ({ menu_item_id: l.item.id, qty: l.qty, notes: l.notes })),
+      coupon_code: couponCode,
+    });
+    if (seq !== couponPreviewSeq) return null; // cart/code changed meanwhile
+    couponPreview = preview;
+    couponPreviewKey = key;
+    const m = $("#couponMsg");
+    m.textContent = `Coupon ${couponCode} applied — you save ${rupees(preview.discount_paise)}.`;
+    m.className = "form-msg ok";
+    return preview;
+  } catch (e) {
+    if (seq !== couponPreviewSeq) return null;
+    const failed = couponCode;
+    couponCode = ""; couponPreview = null; couponPreviewKey = "";
+    const m = $("#couponMsg");
+    m.textContent = e.message;
+    m.className = "form-msg err";
+    /* Keep the typed code visible for correction, but it is NOT applied. */
+    $("#couponForm").elements.coupon.value = failed;
+    return null;
+  } finally {
+    if (seq === couponPreviewSeq) {
+      couponChecking = false;
+      renderBill();
+    }
+  }
+}
+
 function renderBill(serverOrder) {
   const lines = cartLines();
   const subtotal = lines.reduce((s, l) => s + l.item.price_paise * l.qty, 0);
   updateOfferHint(lines, subtotal);
-  const gst = Math.round(subtotal * gstRate);
+  const previewCurrent = couponCode && couponPreview
+    && couponPreviewKey === couponCartKey();
+  const discount = previewCurrent ? couponPreview.discount_paise : 0;
+  const gst = previewCurrent ? couponPreview.gst_paise
+    : Math.round(subtotal * gstRate);
+  const total = previewCurrent ? couponPreview.total_paise : subtotal + gst;
   $("#billLines").innerHTML = lines.length ? `
     ${lines.map((l) => `<div class="bill-row"><span>${l.qty} × ${esc(l.item.name)}</span>
       <span>${rupees(l.item.price_paise * l.qty)}</span></div>`).join("")}
     <div class="bill-row"><span class="muted">Subtotal</span><span>${rupees(subtotal)}</span></div>
+    ${couponCode && previewCurrent ? `<div class="bill-row"><span>Coupon ${esc(couponCode)}</span>
+      <span>−${rupees(discount)}</span></div>` : ""}
+    ${couponCode && !previewCurrent ? `<div class="bill-row"><span>Coupon ${esc(couponCode)}</span>
+      <span class="muted">Checking…</span></div>` : ""}
     <div class="bill-row"><span class="muted">GST (${Math.round(gstRate * 100)}%)</span><span>${rupees(gst)}</span></div>
-    ${couponCode ? `<div class="bill-row"><span class="muted">Coupon ${esc(couponCode)}</span>
-      <span class="muted">discount applied by kitchen bill</span></div>` : ""}
-    <div class="bill-row total"><span>To pay</span><span>${rupees(subtotal + gst)}${couponCode ? " *" : ""}</span></div>
-    ${couponCode ? '<p class="muted small">* Final total after coupon discount is confirmed on your order.</p>' : ""}`
+    <div class="bill-row total"><span>To pay</span><span>${rupees(total)}</span></div>`
     : '<p class="muted">Add something from the menu first.</p>';
   const count = lines.reduce((s, l) => s + l.qty, 0);
   $("#cartBar").classList.toggle("hidden", count === 0 || !$("#stepMenu").offsetParent);
   $("#cartCount").textContent = count ? `${count} item${count > 1 ? "s" : ""}` : "";
-  $("#cartTotal").textContent = count ? "· " + rupees(subtotal + gst) : "";
+  $("#cartTotal").textContent = count ? "· " + rupees(total) : "";
+  syncCouponButtons();
 }
 
-$("#couponForm").addEventListener("submit", (ev) => {
+$("#couponForm").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const code = new FormData(ev.target).get("coupon").trim().toUpperCase();
   const m = $("#couponMsg");
   if (!code) {
-    m.textContent = couponCode ? "Coupon removed." : "Enter a coupon code first.";
-    couponCode = "";
-    m.className = "form-msg ok";
-  } else if (couponCode && couponCode !== code) {
-    /* Exactly one coupon per order: a second code replaces the first. */
-    m.textContent = `Only one coupon per order — ${code} replaced ${couponCode}. It will be checked when you place the order.`;
-    couponCode = code;
-    m.className = "form-msg ok";
-  } else {
-    couponCode = code;
-    m.textContent = `Coupon ${couponCode} will be checked when you place the order. Codes are created by the owner.`;
+    couponPreviewSeq++;
+    couponChecking = false;
+    const hadCoupon = !!couponCode;
+    m.textContent = hadCoupon ? "Coupon removed." : "Enter a coupon code first.";
+    couponCode = ""; couponPreview = null; couponPreviewKey = "";
+    m.className = hadCoupon ? "form-msg ok" : "form-msg err";
+    ev.target.elements.coupon.value = "";
+    renderBill();
+    return;
+  }
+  if (!cartLines().length) {
+    m.textContent = "Add an item first, then apply the coupon.";
+    m.className = "form-msg err";
+    return;
+  }
+  const replaced = couponCode && couponCode !== code ? couponCode : "";
+  couponCode = code;
+  couponPreview = null; couponPreviewKey = "";
+  ev.target.elements.coupon.value = couponCode;
+  const preview = await refreshCouponPreview();
+  if (preview && replaced) {
+    m.textContent = `Only one coupon per order — ${code} replaced ${replaced}. You save ${rupees(preview.discount_paise)}.`;
     m.className = "form-msg ok";
   }
-  ev.target.elements.coupon.value = couponCode;
+});
+$("#couponForm").elements.coupon.addEventListener("input", syncCouponButtons);
+$("#couponRemoveBtn").addEventListener("click", () => {
+  couponPreviewSeq++;
+  couponChecking = false;
+  couponCode = ""; couponPreview = null; couponPreviewKey = "";
+  $("#couponForm").elements.coupon.value = "";
+  const m = $("#couponMsg");
+  m.textContent = "Coupon removed.";
+  m.className = "form-msg ok";
   renderBill();
 });
 
@@ -363,7 +466,7 @@ $("#placeOrderBtn").addEventListener("click", async () => {
       coupon_code: couponCode || undefined,
     });
     idempotencyKey = null;
-    cart.clear(); couponCode = "";
+    cart.clear(); couponCode = ""; couponPreview = null; couponPreviewKey = "";
     $("#couponForm").elements.coupon.value = "";
     $("#couponMsg").textContent = "";
     if (currentOrder.checkout) {

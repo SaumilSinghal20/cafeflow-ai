@@ -296,6 +296,30 @@ def pay_token(reservation_id):
         return error(str(e), 400)
 
 
+@bp.post("/api/checkout/coupon-preview")
+def checkout_coupon_preview():
+    """Live reservation pre-order pricing for the signed-in customer.
+    Read-only and hold-free; create_checkout prices through the same
+    shared function, so preview and payable amounts match exactly."""
+    from flask import session as flask_session
+    if not flask_session.get("customer_id"):
+        return error("Please sign in with your phone to check a coupon.",
+                     401, auth_required=True)
+    if rate_limited(f"coupon-preview:{client_ip()}", 120, 3600):
+        return error("Too many coupon checks. Please wait a moment.", 429)
+    import checkout as checkout_svc
+    data = json_body(request)
+    try:
+        return jsonify(checkout_svc.preview_food_coupon(
+            get_db(), flask_session.get("customer_phone"),
+            flask_session.get("customer_id"), data.get("items"),
+            coupon_code=data.get("coupon_code"),
+            coupon_codes=data.get("coupon_codes"),
+            gst_rate=current_app.config["GST_RATE"]))
+    except checkout_svc.CheckoutError as e:
+        return error(str(e), e.status)
+
+
 @bp.post("/api/checkout/reservation")
 def checkout_reservation():
     """Table + optional pre-order food, ONE payment, 10-min seat hold."""

@@ -75,7 +75,8 @@
       <form id="couponForm" style="display:flex;gap:.6rem;margin:.8rem 0">
         <input name="coupon" placeholder="Coupon code (one only)" aria-label="Coupon code"
                style="flex:1;min-width:0;padding:.8rem 1rem;border:1px solid var(--line);border-radius:10px;background:var(--bone);color:var(--ink);font-family:var(--sans);text-transform:uppercase">
-        <button class="btn ghost small" type="submit">Apply</button>
+        <button class="btn coupon-apply-btn small" type="submit" id="couponApplyBtn">Apply</button>
+        <button class="btn coupon-remove-btn small hidden" type="button" id="couponRemoveBtn">Remove</button>
       </form>
       <p class="form-note">One coupon per order — applying another code replaces the first.</p>
       <p class="offer-hint hidden" id="offerHint" role="status"></p>

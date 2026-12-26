@@ -73,6 +73,25 @@ section[id]{scroll-margin-top:64px}
 html[data-theme="dark"] .btn{background:#2c5f47;border-color:#2c5f47;color:#fdf8ec}
 html[data-theme="dark"] .btn.butter{background:var(--butter);border-color:var(--butter);color:#221610}
 html[data-theme="dark"] .btn.ghost{background:transparent;color:var(--green)}
+html[data-theme="dark"] .btn.ghost:hover{color:#150e09}
+/* Coupon actions stay readable in both themes. The old dark ghost button
+   inherited a filled background with pale-green text, hiding its label. */
+.btn.coupon-apply-btn{background:#1d4633;border-color:#1d4633;color:#fdf8ec;flex:0 0 auto}
+.btn.coupon-apply-btn::after{background:#8a5f14}
+.btn.coupon-apply-btn:hover{color:#fdf8ec}
+.btn.coupon-apply-btn.applied{background:var(--butter);border-color:var(--butter);color:#221610}
+.btn.coupon-apply-btn.applied::after{background:#fdf8ec}
+.btn.coupon-apply-btn.applied:hover{color:#221610}
+.btn.coupon-remove-btn{background:transparent;border-color:var(--caramel);color:var(--caramel);flex:0 0 auto}
+.btn.coupon-remove-btn::after{background:var(--caramel)}
+.btn.coupon-remove-btn:hover{color:#fdf8ec}
+html[data-theme="dark"] .btn.coupon-apply-btn{background:#8fbc9f;border-color:#8fbc9f;color:#150e09}
+html[data-theme="dark"] .btn.coupon-apply-btn::after{background:#e9c46a}
+html[data-theme="dark"] .btn.coupon-apply-btn:hover{color:#150e09}
+html[data-theme="dark"] .btn.coupon-apply-btn.applied{background:var(--butter);border-color:var(--butter);color:#221610}
+html[data-theme="dark"] .btn.coupon-remove-btn{background:transparent;color:var(--caramel)}
+html[data-theme="dark"] .btn.coupon-remove-btn:hover{color:#150e09}
+.btn.coupon-apply-btn:disabled,.btn.coupon-remove-btn:disabled{opacity:.65;cursor:wait;transform:none}
 
 /* ---------------------------------------------------------------- topbar */
 .topbar{position:fixed;inset:0 0 auto 0;z-index:60;display:flex;justify-content:space-between;

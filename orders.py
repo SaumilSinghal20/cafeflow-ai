@@ -457,6 +457,91 @@ def coupon_discount(conn, code, phone, customer_id, line_items):
     return d["discount_paise"], d["offer"], d["welcome"]
 
 
+def build_line_items(conn, items):
+    """Resolve cart entries to effective-price menu lines.
+
+    Shared by QR orders, reservation pre-orders and coupon previews so
+    dish-offer prices and validation can never drift between surfaces.
+    """
+    if not items or not isinstance(items, list):
+        raise OrderError("Add at least one item.")
+    offers_map = coupons.active_dish_offers(conn)
+    highlight = coupons.active_highlight(conn)
+    line_items = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            raise OrderError("Each item must be an object with menu_item_id and qty.")
+        qty = entry.get("qty", 1)
+        if not isinstance(qty, int) or isinstance(qty, bool) or qty < 1 or qty > 20:
+            raise OrderError("Quantity must be between 1 and 20.")
+        item = conn.execute(
+            "SELECT * FROM menu_items WHERE id = ?", (entry.get("menu_item_id"),)
+        ).fetchone()
+        if not item:
+            raise OrderError(f"Menu item {entry.get('menu_item_id')} not found.")
+        if not item["available"]:
+            raise OrderError(f"{item['name']} is sold out right now.")
+        line_items.append((coupons.effective_item(
+            conn, dict(item), offers_map, highlight),
+            qty, str(entry.get("notes") or "")[:200]))
+    return line_items
+
+
+def price_cart(conn, items, coupon_code, phone, customer_id,
+               gst_rate=GST_RATE_DEFAULT, coupon_codes=None):
+    """Single source of truth for cart money.
+
+    Coupon preview, QR order placement and reservation pre-order checkout
+    all call this function, so the discount/GST/total a customer sees
+    before paying is exactly what the server records on the order.
+    Internal objects are underscore-prefixed and stripped by API routes.
+    """
+    line_items = build_line_items(conn, items)
+    code = normalize_coupon_codes(coupon_code, coupon_codes)
+    subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
+    detail = coupon_discount_detail(conn, code, phone, customer_id, line_items)
+    discount = detail["discount_paise"]
+    taxable = subtotal - discount
+    gst = round(taxable * gst_rate)
+    return {
+        "coupon_code": code,
+        "coupon_terms": detail["terms"],
+        "subtotal_paise": subtotal,
+        "eligible_subtotal_paise": detail["eligible_subtotal_paise"],
+        "discount_paise": discount,
+        "taxable_paise": taxable,
+        "gst_rate": gst_rate,
+        "gst_paise": gst,
+        "total_paise": taxable + gst,
+        "items": [{
+            "menu_item_id": item["id"], "name": item["name"], "qty": qty,
+            "price_paise": item["price_paise"],
+            "line_total_paise": item["price_paise"] * qty,
+            "discount_paise": allocation,
+        } for (item, qty, _), allocation in zip(line_items, detail["allocations"])],
+        "_line_items": line_items,
+        "_allocations": detail["allocations"],
+        "_offer": detail["offer"],
+        "_welcome": detail["welcome"],
+    }
+
+
+def public_price_preview(priced):
+    return {k: v for k, v in priced.items() if not k.startswith("_")}
+
+
+def preview_order_coupon(conn, session_id, items, coupon_code=None,
+                         gst_rate=GST_RATE_DEFAULT, coupon_codes=None):
+    session = conn.execute(
+        "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
+        (session_id,)).fetchone()
+    if not session:
+        raise OrderError("Session not found or closed. Please scan the table QR again.")
+    priced = price_cart(conn, items, coupon_code, session["phone"],
+                        session["customer_id"], gst_rate, coupon_codes)
+    return public_price_preview(priced)
+
+
 # -------------------------------------------------------------- wait engine
 def estimate_wait_minutes(conn, own_longest_prep, exclude_order_id=None):
     """waiting = ceil(queue_load / parallel_stations) + own longest prep.
@@ -530,40 +615,16 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
     ).fetchone()
     if not session:
         raise OrderError("Session not found or closed. Please scan the table QR again.")
-    if not items or not isinstance(items, list):
-        raise OrderError("Add at least one item.")
-
-    line_items = []
-    _offers_map = coupons.active_dish_offers(conn)
-    _hl = coupons.active_highlight(conn)
-    for entry in items:
-        if not isinstance(entry, dict):
-            raise OrderError("Each item must be an object with menu_item_id and qty.")
-        qty = entry.get("qty", 1)
-        if not isinstance(qty, int) or qty < 1 or qty > 20:
-            raise OrderError("Quantity must be between 1 and 20.")
-        item = conn.execute(
-            "SELECT * FROM menu_items WHERE id = ?", (entry.get("menu_item_id"),)
-        ).fetchone()
-        if not item:
-            raise OrderError(f"Menu item {entry.get('menu_item_id')} not found.")
-        if not item["available"]:
-            raise OrderError(f"{item['name']} is sold out right now.")
-        # Dish offer price is what the bill uses; coupon applies after.
-        line_items.append((coupons.effective_item(conn, dict(item),
-                                                  _offers_map, _hl),
-                           qty, str(entry.get("notes") or "")[:200]))
-
-    subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
-    coupon_code = normalize_coupon_codes(coupon_code, coupon_codes)
-    _cd = coupon_discount_detail(
-        conn, coupon_code, session["phone"], session["customer_id"], line_items)
-    discount, offer, welcome = (_cd["discount_paise"], _cd["offer"],
-                                _cd["welcome"])
-    allocations = _cd["allocations"]
-    taxable = subtotal - discount
-    gst = round(taxable * gst_rate)
-    total = taxable + gst
+    priced = price_cart(conn, items, coupon_code, session["phone"],
+                        session["customer_id"], gst_rate, coupon_codes)
+    line_items = priced["_line_items"]
+    coupon_code = priced["coupon_code"]
+    subtotal = priced["subtotal_paise"]
+    discount, offer, welcome = (priced["discount_paise"], priced["_offer"],
+                                priced["_welcome"])
+    allocations = priced["_allocations"]
+    gst = priced["gst_paise"]
+    total = priced["total_paise"]
     # Booking-token credit is resolved inside the write transaction below
     # (checked-in reservation for this table+phone only). No check-in,
     # no deduction — a walk-in at the same table gets nothing.
@@ -669,8 +730,8 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
 
     order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     d = _order_dict(conn, order)
-    d["coupon_terms"] = _cd["terms"]
-    d["eligible_subtotal_paise"] = _cd["eligible_subtotal_paise"]
+    d["coupon_terms"] = priced["coupon_terms"]
+    d["eligible_subtotal_paise"] = priced["eligible_subtotal_paise"]
     d.update(_wait_range(estimate))
     d["message"] = ("Payment successful (mock). Your order is with the kitchen."
                     if paid else

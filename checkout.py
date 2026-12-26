@@ -82,6 +82,23 @@ def _payload(conn, cp):
     }
 
 
+def preview_food_coupon(conn, phone, customer_id, items, coupon_code=None,
+                        gst_rate=order_svc.GST_RATE_DEFAULT, coupon_codes=None):
+    """Price a reservation pre-order cart without taking a seat hold.
+
+    Uses orders.price_cart, the same function create_checkout uses, so
+    preview discount/GST/total match the checkout amount exactly.
+    """
+    if not items:
+        raise CheckoutError("Add food to use a coupon, or remove the coupon.")
+    try:
+        priced = order_svc.price_cart(
+            conn, items, coupon_code, phone, customer_id, gst_rate, coupon_codes)
+    except order_svc.OrderError as e:
+        raise CheckoutError(str(e))
+    return order_svc.public_price_preview(priced)
+
+
 def create_checkout(conn, name, phone, res_date, res_time, party_size,
                     table_code=None, items=None, coupon_code=None,
                     coupon_codes=None, idempotency_key=None, source_ip=None,
@@ -109,41 +126,28 @@ def create_checkout(conn, name, phone, res_date, res_time, party_size,
     code = order_svc.normalize_coupon_codes(coupon_code, coupon_codes)
     if code and not items:
         raise CheckoutError("Add food to use a coupon, or remove the coupon.")
-    # Validate food + coupon BEFORE taking the seat hold.
-    line_items = []
-    for entry in items:
-        if not isinstance(entry, dict):
-            raise CheckoutError("Each item must be an object with menu_item_id and qty.")
-        qty = entry.get("qty", 1)
-        if not isinstance(qty, int) or qty < 1 or qty > 20:
-            raise CheckoutError("Quantity must be between 1 and 20.")
-        item = conn.execute("SELECT * FROM menu_items WHERE id=?",
-                            (entry.get("menu_item_id"),)).fetchone()
-        if not item:
-            raise CheckoutError(f"Menu item {entry.get('menu_item_id')} not found.")
-        if not item["available"]:
-            raise CheckoutError(f"{item['name']} is sold out right now.")
-        line_items.append((coupons.effective_item(conn, dict(item)),
-                           qty, str(entry.get("notes") or "")[:200]))
     customer = conn.execute("SELECT * FROM customers WHERE phone=?",
                             (phone,)).fetchone()
     customer_id = customer["id"] if customer else core.upsert_customer(conn, name, phone)
-    subtotal = sum(i["price_paise"] * q for i, q, _ in line_items)
-    discount, offer, welcome = (0, None, None)
-    allocations = [0] * len(line_items)
+    # Validate + price food/coupon BEFORE taking the seat hold, using the
+    # exact shared pricing function behind the live coupon preview.
+    line_items = []
+    subtotal = discount = gst = food_total = 0
+    offer = welcome = None
+    allocations = []
     coupon_terms = ""
-    if code:
+    if items:
         try:
-            _cd = order_svc.coupon_discount_detail(
-                conn, code, phone, customer_id, line_items)
+            priced = order_svc.price_cart(
+                conn, items, code, phone, customer_id, gst_rate)
         except order_svc.OrderError as e:
             raise CheckoutError(str(e))
-        discount, offer, welcome = (_cd["discount_paise"], _cd["offer"],
-                                    _cd["welcome"])
-        allocations, coupon_terms = _cd["allocations"], _cd["terms"]
-    taxable = subtotal - discount
-    gst = round(taxable * gst_rate)
-    food_total = taxable + gst if line_items else 0
+        line_items = priced["_line_items"]
+        subtotal = priced["subtotal_paise"]
+        discount, offer, welcome = (priced["discount_paise"], priced["_offer"],
+                                    priced["_welcome"])
+        allocations, coupon_terms = priced["_allocations"], priced["coupon_terms"]
+        gst, food_total = priced["gst_paise"], priced["total_paise"]
 
     try:
         d = date.fromisoformat(str(res_date))

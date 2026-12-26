@@ -64,6 +64,24 @@ def payment_config():
     })
 
 
+@bp.post("/coupon-preview")
+def coupon_preview():
+    """Live QR bill pricing. Read-only: validates the coupon and returns
+    discount/GST/total from orders.price_cart, the same function used
+    when the order is placed. Nothing is redeemed by previewing."""
+    if rate_limited(f"coupon-preview:{client_ip()}", 120, 3600):
+        return error("Too many coupon checks. Please wait a moment.", 429)
+    data = json_body(request)
+    try:
+        return jsonify(svc.preview_order_coupon(
+            get_db(), data.get("session_id"), data.get("items"),
+            coupon_code=data.get("coupon_code"),
+            coupon_codes=data.get("coupon_codes"),
+            gst_rate=current_app.config["GST_RATE"]))
+    except svc.OrderError as e:
+        return error(str(e), 400)
+
+
 @bp.post("/orders")
 def place_order():
     if rate_limited(f"order:{client_ip()}", 60, 3600):

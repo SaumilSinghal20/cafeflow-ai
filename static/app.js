@@ -423,6 +423,10 @@ let preorderGstRate = 0.05;
 let preorderMenuLoading = false;
 const preorderCart = new Map(); // menu_item_id -> qty
 let appliedCoupon = "";         // exactly one coupon, ever
+let preorderPreview = null;     // server-priced pre-order bill
+let preorderPreviewKey = "";
+let preorderPreviewSeq = 0;
+let preorderCouponChecking = false;
 
 function safeCustomer() {
   try { return currentCustomer; } catch { return null; } // TDZ before auth boot
@@ -509,6 +513,7 @@ function renderPreorderMenu() {
     const el = document.querySelector(`[data-pre-qty="${id}"]`);
     if (el) el.textContent = qty;
     updatePreorderSummary();
+    if (appliedCoupon) refreshPreorderPreview();
   };
   document.querySelectorAll("[data-pre-inc]").forEach((b) =>
     b.addEventListener("click", () =>
@@ -523,23 +528,75 @@ function preorderLines() {
     .map(([id, qty]) => ({ item: preorderMenu.find((m) => m.id === id), qty }))
     .filter((l) => l.item && l.qty > 0);
 }
-/* Discount we can price locally: the welcome coupon (terms known) or a live
-   offer that carries its percent. Anything else is priced by the server at
-   checkout and shown exactly before payment. */
-function knownDiscountPaise(subtotal) {
-  if (!appliedCoupon || !subtotal) return null;
-  const w = welcomeCoupon();
-  if (welcomeUsable(w) && w.code.toUpperCase() === appliedCoupon) {
-    const raw = Math.round(subtotal * Number(w.percent || 0) / 100);
-    return w.cap_paise ? Math.min(raw, w.cap_paise) : raw;
+/* Server-priced coupon preview: eligible items, min/cap/full rules and
+   GST come from /api/checkout/coupon-preview, which shares its pricing
+   function with checkout creation. No local discount estimate. */
+function preorderCartKey(code = appliedCoupon) {
+  return code + "|" + preorderLines()
+    .map((l) => `${l.item.id}:${l.qty}`).sort().join(",");
+}
+function syncPreorderCouponButtons() {
+  const input = $("#preorderCoupon");
+  const applyBtn = $("#preorderCouponApply");
+  const removeBtn = $("#preorderCouponRemove");
+  if (!input || !applyBtn || !removeBtn) return;
+  const entered = input.value.trim().toUpperCase();
+  const applied = !!appliedCoupon && entered === appliedCoupon
+    && !!preorderPreview && preorderPreviewKey === preorderCartKey();
+  applyBtn.textContent = preorderCouponChecking ? "Checking…"
+    : applied ? "Applied ✓" : "Apply";
+  applyBtn.classList.toggle("applied", applied);
+  applyBtn.disabled = preorderCouponChecking;
+  removeBtn.classList.toggle("hidden", !appliedCoupon);
+  removeBtn.disabled = preorderCouponChecking;
+}
+async function refreshPreorderPreview() {
+  if (!appliedCoupon) return null;
+  const lines = preorderLines();
+  const m = $("#preorderCouponMsg");
+  if (!lines.length) {
+    appliedCoupon = ""; preorderPreview = null; preorderPreviewKey = "";
+    $("#preorderCoupon").value = "";
+    msg(m, "Coupon removed — add an item, then apply it again.", false);
+    updatePreorderSummary();
+    return null;
   }
-  const offer = (window._offers || []).find((o) =>
-    String(o.coupon_code || "").toUpperCase() === appliedCoupon && o.discount_percent);
-  if (offer) {
-    const raw = Math.round(subtotal * Number(offer.discount_percent) / 100);
-    return offer.max_discount_paise ? Math.min(raw, offer.max_discount_paise) : raw;
+  if (!safeCustomer()) {
+    const failed = appliedCoupon;
+    appliedCoupon = ""; preorderPreview = null; preorderPreviewKey = "";
+    $("#preorderCoupon").value = failed;
+    msg(m, "Please sign in with your phone to check a coupon.", false);
+    updatePreorderSummary();
+    return null;
   }
-  return null;
+  const key = preorderCartKey();
+  const seq = ++preorderPreviewSeq;
+  preorderCouponChecking = true;
+  syncPreorderCouponButtons();
+  updatePreorderSummary();
+  try {
+    const preview = await post("/api/checkout/coupon-preview", {
+      items: lines.map((l) => ({ menu_item_id: l.item.id, qty: l.qty })),
+      coupon_code: appliedCoupon,
+    });
+    if (seq !== preorderPreviewSeq) return null;
+    preorderPreview = preview;
+    preorderPreviewKey = key;
+    msg(m, `Coupon ${appliedCoupon} applied — you save ${money(preview.discount_paise)}.`, true);
+    return preview;
+  } catch (e) {
+    if (seq !== preorderPreviewSeq) return null;
+    const failed = appliedCoupon;
+    appliedCoupon = ""; preorderPreview = null; preorderPreviewKey = "";
+    $("#preorderCoupon").value = failed; // visible for correction, not applied
+    msg(m, e.message, false);
+    return null;
+  } finally {
+    if (seq === preorderPreviewSeq) {
+      preorderCouponChecking = false;
+      updatePreorderSummary();
+    }
+  }
 }
 /* Token only for a future table-only booking. With food there is no table
    charge at all — the food payment confirms the seat. */
@@ -594,55 +651,82 @@ function updatePreorderSummary() {
   const subtotal = lines.reduce((s, l) => s + l.item.price_paise * l.qty, 0);
   const hasFood = subtotal > 0;
   const token = bookingTokenPaise(date, party, hasFood);
-  const discount = knownDiscountPaise(subtotal);
-  const gst = subtotal ? Math.round((subtotal - (discount || 0)) * preorderGstRate) : 0;
+  const previewCurrent = !!appliedCoupon && !!preorderPreview
+    && preorderPreviewKey === preorderCartKey();
+  const discount = previewCurrent ? preorderPreview.discount_paise : 0;
+  const gst = subtotal ? (previewCurrent ? preorderPreview.gst_paise
+    : Math.round(subtotal * preorderGstRate)) : 0;
   /* Table + food payable = food subtotal − one coupon + GST. No token.
      Table-only future payable = the token. The server's amount_payable
      is the final truth shown again before payment. */
-  const payable = hasFood ? subtotal - (discount || 0) + gst : token;
+  const payable = hasFood ? (previewCurrent ? preorderPreview.total_paise
+    : subtotal + gst) : token;
   const needsCheckout = token > 0 || subtotal > 0;
-  const unknownCoupon = !!appliedCoupon && subtotal > 0 && discount === null;
+  const couponPending = !!appliedCoupon && subtotal > 0 && !previewCurrent;
 
   const rows = [];
   if (token) rows.push(`<div class="summary-row"><span>Booking token <small>(future table-only booking, adjusted in your bill)</small></span><span>${money(token)}</span></div>`);
   if (subtotal) {
     rows.push(`<div class="summary-row"><span>Food (${lines.reduce((s, l) => s + l.qty, 0)} item${lines.length > 1 ? "s" : ""})</span><span>${money(subtotal)}</span></div>`);
-    if (appliedCoupon) rows.push(discount !== null
+    if (appliedCoupon) rows.push(previewCurrent
       ? `<div class="summary-row"><span>Coupon ${esc(appliedCoupon)}</span><span>−${money(discount)}</span></div>`
-      : `<div class="summary-row"><span>Coupon ${esc(appliedCoupon)}</span><span class="muted">priced at checkout</span></div>`);
+      : `<div class="summary-row"><span>Coupon ${esc(appliedCoupon)}</span><span class="muted">Checking…</span></div>`);
     rows.push(`<div class="summary-row"><span>GST (${Math.round(preorderGstRate * 100)}%)</span><span>${money(gst)}</span></div>`);
     rows.push(`<div class="summary-row"><span>${NO_TABLE_CHARGE_COPY}</span><span>${money(0)}</span></div>`);
   }
   updateOfferHint(lines, subtotal);
   box.innerHTML = rows.length
     ? rows.join("") +
-      `<div class="summary-row total"><span>Payable now</span><span>${money(payable)}${unknownCoupon ? " *" : ""}</span></div>` +
-      (unknownCoupon ? `<p class="form-note">* Before your coupon discount — the exact total is shown before you pay.</p>` : "")
+      `<div class="summary-row total"><span>Payable now</span><span>${money(payable)}</span></div>`
     : `<p class="muted">Add an item and the total appears here — food, one coupon and GST, with no table charge. Your food payment confirms the seat.</p>`;
   updatePolicyNote(false);
 
-  if (!submitBtn.disabled) {
+  syncPreorderCouponButtons();
+  if (couponPending) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Checking coupon…";
+  } else if (submitBtn.textContent === "Checking coupon…") {
+    submitBtn.disabled = false;
     submitBtn.textContent = !needsCheckout ? "Confirm reservation"
-      : unknownCoupon ? "Continue to checkout"
+      : `Continue to pay ${money(payable)}`;
+  } else if (!submitBtn.disabled) {
+    submitBtn.textContent = !needsCheckout ? "Confirm reservation"
       : `Continue to pay ${money(payable)}`;
   }
 }
-function applyPreorderCoupon() {
+async function applyPreorderCoupon() {
   const input = $("#preorderCoupon");
   const code = input.value.trim().toUpperCase();
   const m = $("#preorderCouponMsg");
   if (!code) {
-    if (appliedCoupon) { appliedCoupon = ""; msg(m, "Coupon removed.", true); }
-    else msg(m, "Enter a coupon code first.", false);
-  } else if (appliedCoupon && appliedCoupon !== code) {
-    const old = appliedCoupon;
-    appliedCoupon = code;
-    msg(m, `Only one coupon per booking — ${code} replaced ${old}.`, true);
-  } else {
-    appliedCoupon = code;
-    msg(m, `Coupon ${code} applied — checked when you continue to payment.`, true);
+    preorderPreviewSeq++;
+    preorderCouponChecking = false;
+    const hadCoupon = !!appliedCoupon;
+    appliedCoupon = ""; preorderPreview = null; preorderPreviewKey = "";
+    msg(m, hadCoupon ? "Coupon removed." : "Enter a coupon code first.", hadCoupon);
+    input.value = "";
+    updatePreorderSummary();
+    return;
   }
+  if (!preorderLines().length) {
+    msg(m, "Add an item first, then apply the coupon.", false);
+    return;
+  }
+  const replaced = appliedCoupon && appliedCoupon !== code ? appliedCoupon : "";
+  appliedCoupon = code;
+  preorderPreview = null; preorderPreviewKey = "";
   input.value = appliedCoupon;
+  const preview = await refreshPreorderPreview();
+  if (preview && replaced) {
+    msg(m, `Only one coupon per booking — ${code} replaced ${replaced}. You save ${money(preview.discount_paise)}.`, true);
+  }
+}
+function removePreorderCoupon() {
+  preorderPreviewSeq++;
+  preorderCouponChecking = false;
+  appliedCoupon = ""; preorderPreview = null; preorderPreviewKey = "";
+  $("#preorderCoupon").value = "";
+  msg($("#preorderCouponMsg"), "Coupon removed.", true);
   updatePreorderSummary();
 }
 /* --------------------------------- sale surfacing (offers impossible
@@ -989,6 +1073,8 @@ $("#addFoodToggle").addEventListener("change", (e) => {
   updatePreorderSummary();
 });
 $("#preorderCouponApply").addEventListener("click", applyPreorderCoupon);
+$("#preorderCouponRemove").addEventListener("click", removePreorderCoupon);
+$("#preorderCoupon").addEventListener("input", syncPreorderCouponButtons);
 $("#preorderCoupon").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); applyPreorderCoupon(); }
 });
@@ -1128,6 +1214,7 @@ $("#reserveForm").addEventListener("submit", async (e) => {
       /* Clear the pre-order so a second booking starts clean; the welcome
          coupon may now be used, so refresh the account state. */
       preorderCart.clear(); appliedCoupon = "";
+      preorderPreview = null; preorderPreviewKey = "";
       $("#preorderCoupon").value = "";
       $("#addFoodToggle").checked = false;
       $("#preorderPanel").classList.add("hidden");
