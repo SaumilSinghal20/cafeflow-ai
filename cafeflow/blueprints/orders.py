@@ -48,6 +48,18 @@ def open_session():
             get_db(), data.get("table_label"), data.get("token"),
             data.get("name"), data.get("phone"),
             consent=bool(data.get("consent")))), 201
+    except svc.InvalidTableTokenError as e:
+        demo = bool(current_app.config.get("DEMO_MODE"))
+        return error(
+            str(e), 400,
+            invalid_table_qr=True,
+            demo_mode=demo,
+            recovery="pick_demo_table" if demo else "ask_staff",
+            recovery_message=(
+                "Demo link expired after a redeploy. Pick a demo table to "
+                "load a fresh link." if demo else
+                "Please rescan the QR code on your table, or ask staff "
+                "for help."))
     except svc.OrderError as e:
         return error(str(e), 400)
 

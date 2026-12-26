@@ -23,6 +23,7 @@ async function api(path, opts = {}) {
   if (!r.ok) {
     const e = new Error(data.error || `Request failed (${r.status})`);
     e.status = r.status;
+    e.data = data;
     throw e;
   }
   return data;

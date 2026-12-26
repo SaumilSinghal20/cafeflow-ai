@@ -79,7 +79,7 @@ def _ensure_database(app):
     conn = core.connect(db_path)
     try:
         core.init_db(conn)               # additive migrations (anti-prank cols)
-        order_svc.ensure_order_schema(conn)
+        order_svc.ensure_order_schema(conn, app.config.get("QR_SECRET"))
         customer_auth.ensure_auth_schema(conn)
         staff_svc.ensure_staff_schema(conn, app.config.get("STAFF_DEMO_USERS"))
         theme_svc.ensure_theme_schema(conn)

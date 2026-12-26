@@ -6,7 +6,11 @@ Payments are mocked (online_mock / cash_counter) — no real gateway yet.
 Coupon codes remain owner-created only: this module validates codes the
 owner already published, it never invents one.
 """
+import base64
+import hashlib
+import hmac
 import math
+import os
 import secrets
 from datetime import date, datetime
 
@@ -14,6 +18,13 @@ import core
 import coupons
 
 GST_RATE_DEFAULT = 0.05          # restaurant GST; configurable via env in Flask layer
+# Table QR tokens are deterministic HMACs, not random DB values. Printed
+# codes therefore survive SQLite reseeds/deploys/restarts. The default is a
+# clearly labelled DEMO secret only; a real cafe MUST set a long random
+# CAFEFLOW_QR_SECRET in the server environment. Rotating that secret is the
+# intentional way to invalidate every previously printed table QR.
+DEMO_QR_SECRET = "cafeflow-demo-qr-secret-change-me-in-production"
+QR_TOKEN_VERSION = "v1"
 PARALLEL_STATIONS = 2            # kitchen orders cooked in parallel (wait engine)
 ORDER_TRANSITIONS = {
     "accept":    ("placed", "accepted"),
@@ -149,11 +160,33 @@ class OrderNotFoundError(OrderError):
     """-> HTTP 404."""
 
 
+class InvalidTableTokenError(OrderError):
+    """QR link is missing, stale, rotated, or for another table."""
+
+
+def qr_secret_from_env():
+    return os.environ.get("CAFEFLOW_QR_SECRET") or DEMO_QR_SECRET
+
+
+def table_qr_token(table_label, qr_secret=None):
+    """Stable, unguessable-enough token for one printed table QR.
+
+    HMAC-SHA256(secret, version + table label), truncated to 144 bits and
+    URL-safe encoded. Same secret + label always gives the same token,
+    including after the demo database is deleted and reseeded.
+    """
+    label = (table_label or "").strip().upper()
+    secret = (qr_secret or qr_secret_from_env()).encode("utf-8")
+    message = f"cafeflow-table-qr:{QR_TOKEN_VERSION}:{label}".encode("utf-8")
+    digest = hmac.new(secret, message, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest[:18]).decode("ascii").rstrip("=")
+
+
 def _now():
     return core.cafe_now().replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-def ensure_order_schema(conn):
+def ensure_order_schema(conn, qr_secret=None):
     """Create order tables + seed menu/tables if missing. Idempotent;
     safe to run on every app startup (Render free tier reseeds anyway)."""
     conn.executescript(ORDER_SCHEMA)
@@ -177,12 +210,18 @@ def ensure_order_schema(conn):
              PREP_MINUTES.get(m["item"], 5)),
         )
     for label, zone, seats in TABLES:
-        # Random per-table QR token; owner reads it via /api/owner/tables to
-        # print QR codes. Rotates when the demo DB reseeds (documented).
+        token = table_qr_token(label, qr_secret)
         conn.execute(
             "INSERT OR IGNORE INTO cafe_tables (label, zone, seats, qr_token) "
             "VALUES (?, ?, ?, ?)",
-            (label, zone, seats, secrets.token_urlsafe(18)),
+            (label, zone, seats, token),
+        )
+        # Migrate pre-fix random tokens (and intentional secret rotations)
+        # to the deterministic token for the configured secret. Existing
+        # sessions/orders keep their table_id; only future QR scans use it.
+        conn.execute(
+            "UPDATE cafe_tables SET qr_token = ? WHERE label = ? AND qr_token <> ?",
+            (token, label, token),
         )
     conn.commit()
 
@@ -284,8 +323,11 @@ def open_session(conn, table_label, token, name, phone, consent=False):
         "SELECT * FROM cafe_tables WHERE label = ? AND status = 'active'",
         ((table_label or "").strip().upper(),),
     ).fetchone()
-    if not table or not token or not secrets.compare_digest(token, table["qr_token"]):
-        raise OrderError("Invalid table QR code. Please scan the code on your table.")
+    if not table or not token or not secrets.compare_digest(
+            str(token), table["qr_token"]):
+        raise InvalidTableTokenError(
+            "This table QR link is no longer valid. Please scan the code "
+            "on your table again.")
 
     existing_customer = conn.execute(
         "SELECT * FROM customers WHERE phone = ?", (phone,)).fetchone()

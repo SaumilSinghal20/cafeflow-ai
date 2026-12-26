@@ -39,7 +39,8 @@ demo instead):
   first verified registration gets a one-time welcome coupon
   (default 15% up to ₹150, owner-configurable). Pre-orders appear in
   the kitchen as upcoming and fire at the slot.
-- **QR ordering** (`/order`) — table QR token, welcome-back/usual-item
+- **QR ordering** (`/order`) — stable table QR token (deterministic
+  HMAC, survives demo DB reseeds/deploys), welcome-back/usual-item
   recognition by phone, cart + notes, owner coupon, GST bill, pay online
   or at counter, live status + waiting-time range, silent service buttons
 - **Kitchen** (`/kitchen`) — KDS board, age timers, payment badges,
@@ -148,6 +149,20 @@ and a prankster can't lock the whole floor for free. Layers:
 - **Timezone correctness** — all cafe dates/times are Asia/Kolkata
   regardless of server timezone; past dates and passed same-day slots
   are rejected server-side.
+
+## Table QR tokens
+
+Printed table QRs encode `/order?table=<label>&token=<token>`. The token
+is a deterministic HMAC-SHA256 of the table label using
+`CAFEFLOW_QR_SECRET`, so admin-printed codes stay valid across restarts,
+deploys, and demo SQLite reseeds. The built-in fallback secret is a
+public, clearly labelled demo value only. For a real cafe, set a long
+random `CAFEFLOW_QR_SECRET` in the server environment (for example Render
+Environment) and set `CAFEFLOW_DEMO_MODE=0`. Rotating
+`CAFEFLOW_QR_SECRET` intentionally invalidates every previously printed
+QR code; reprint table codes from `/admin` after rotation. In demo mode,
+a stale link offers **Pick a demo table** recovery; in production the
+customer is told to rescan or ask staff.
 
 ## Run it
 

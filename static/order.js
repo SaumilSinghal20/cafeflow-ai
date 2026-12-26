@@ -55,35 +55,106 @@ const newKey = () => (crypto.randomUUID ? crypto.randomUUID()
   : "ord-" + Date.now() + "-" + Math.random().toString(16).slice(2));
 
 /* ------------------------------------------------------------ step 1 */
+let demoTables = null;
+
+function selectDemoTable(table, { updateUrl = false } = {}) {
+  tableLabel = table.label;
+  tableToken = table.qr_token;
+  document.querySelectorAll(".table-pick").forEach((b) => {
+    const selected = b.dataset.label === tableLabel;
+    b.classList.toggle("selected", selected);
+    b.setAttribute("aria-selected", String(selected));
+  });
+  $("#sessionTitle").textContent = `Table ${tableLabel} — your details`;
+  $("#sessionBtn").disabled = false;
+  if (updateUrl && table.qr_path) {
+    history.replaceState(null, "", table.qr_path);
+  }
+}
+
+async function loadDemoPicker(preferredLabel = "") {
+  // Demo picker: tokens come from the demo-only endpoint. In production
+  // this returns 404 and the caller shows ask-staff copy instead.
+  const data = demoTables ? { tables: demoTables }
+    : await api("/api/order/demo-tables");
+  demoTables = data.tables;
+  $("#demoNote").classList.remove("hidden");
+  $("#tablePicker").classList.remove("hidden");
+  $("#tableGrid").innerHTML = data.tables.map((t) => `
+    <button type="button" class="table-pick" data-label="${esc(t.label)}"
+            data-token="${esc(t.qr_token)}" role="option" aria-selected="false">
+      <strong>${esc(t.label)}</strong>
+      <small>${esc(t.zone)} · seats ${t.seats}</small>
+    </button>`).join("");
+  document.querySelectorAll(".table-pick").forEach((b) => {
+    b.addEventListener("click", () => {
+      const table = demoTables.find((t) => t.label === b.dataset.label);
+      if (table) selectDemoTable(table, { updateUrl: true });
+      hideQrRecovery();
+      $("#sessionMsg").textContent = "";
+    });
+  });
+  const preferred = data.tables.find(
+    (t) => t.label === String(preferredLabel || "").toUpperCase());
+  if (preferred) selectDemoTable(preferred, { updateUrl: true });
+  return data.tables;
+}
+
+function hideQrRecovery() {
+  $("#qrRecovery").classList.add("hidden");
+  $("#pickDemoTableBtn").classList.add("hidden");
+}
+
+function showQrRecovery(error) {
+  const data = (error && error.data) || {};
+  const recovery = $("#qrRecovery");
+  const text = $("#qrRecoveryText");
+  const button = $("#pickDemoTableBtn");
+  recovery.classList.remove("hidden");
+  if (data.demo_mode || data.recovery === "pick_demo_table") {
+    text.textContent = data.recovery_message ||
+      "This demo link expired after a redeploy. Pick a demo table to load a fresh link.";
+    button.classList.remove("hidden");
+  } else {
+    text.textContent = data.recovery_message ||
+      "Please rescan the QR code on your table, or ask staff for help.";
+    button.classList.add("hidden");
+  }
+}
+
+$("#pickDemoTableBtn").addEventListener("click", async () => {
+  const button = $("#pickDemoTableBtn");
+  const msgEl = $("#sessionMsg");
+  button.disabled = true;
+  button.textContent = "Loading fresh demo link…";
+  try {
+    await loadDemoPicker(tableLabel);
+    hideQrRecovery();
+    msgEl.textContent =
+      `Fresh demo link loaded for Table ${tableLabel}. Tap “See the menu” again.`;
+    msgEl.className = "form-msg ok";
+    $("#tablePicker").scrollIntoView({ behavior: "smooth", block: "center" });
+  } catch (e) {
+    // Demo endpoint off (production): never expose a picker.
+    $("#qrRecoveryText").textContent =
+      "Please rescan the QR code on your table, or ask staff for help.";
+    button.classList.add("hidden");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Pick a demo table";
+  }
+});
+
 async function initTable() {
   if (tableLabel && tableToken) {
     $("#sessionTitle").textContent = `Table ${tableLabel} — your details`;
     return;
   }
-  // Demo picker: tokens come from the demo-only endpoint.
   try {
-    const data = await api("/api/order/demo-tables");
-    $("#demoNote").classList.remove("hidden");
-    $("#tablePicker").classList.remove("hidden");
-    $("#tableGrid").innerHTML = data.tables.map((t) => `
-      <button type="button" class="table-pick" data-label="${esc(t.label)}"
-              data-token="${esc(t.qr_token)}" role="option" aria-selected="false">
-        <strong>${esc(t.label)}</strong>
-        <small>${esc(t.zone)} · seats ${t.seats}</small>
-      </button>`).join("");
-    document.querySelectorAll(".table-pick").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.querySelectorAll(".table-pick").forEach((x) => {
-          x.classList.remove("selected"); x.setAttribute("aria-selected", "false");
-        });
-        b.classList.add("selected"); b.setAttribute("aria-selected", "true");
-        tableLabel = b.dataset.label; tableToken = b.dataset.token;
-        $("#sessionTitle").textContent = `Table ${tableLabel} — your details`;
-      });
-    });
+    await loadDemoPicker(tableLabel);
   } catch (e) {
     $("#sessionMsg").textContent =
-      "Please scan the QR code on your table to order.";
+      "Please scan the QR code on your table to order, or ask staff for help.";
     $("#sessionMsg").className = "form-msg err";
     $("#sessionBtn").disabled = true;
   }
@@ -109,6 +180,7 @@ $("#sessionForm").addEventListener("submit", async (ev) => {
   } catch (e) {
     msgEl.textContent = e.message;
     msgEl.className = "form-msg err";
+    if (e.data && e.data.invalid_table_qr) showQrRecovery(e);
   }
 });
 

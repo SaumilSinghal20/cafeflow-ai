@@ -31,6 +31,13 @@ class Config:
     # Demo mode exposes GET /api/order/demo-tables (table tokens for the
     # no-QR demo picker). MUST be 0 for a real cafe — tokens only via QR print.
     DEMO_MODE = os.environ.get("CAFEFLOW_DEMO_MODE", "1") == "1"
+    # Stable printed table-QR tokens are HMACs of the table label with this
+    # secret, so they survive DB reseeds/deploys. Demo default is public and
+    # labelled; production MUST set a long random CAFEFLOW_QR_SECRET.
+    # Rotating it intentionally invalidates all previously printed QR codes.
+    QR_SECRET = os.environ.get(
+        "CAFEFLOW_QR_SECRET",
+        "cafeflow-demo-qr-secret-change-me-in-production")
     MAX_CONTENT_LENGTH = 64 * 1024
     RATE_RES_IP_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_RES_IP", "10"))
     RATE_RES_PHONE_PER_HOUR = int(os.environ.get("CAFEFLOW_RATE_RES_PHONE", "5"))

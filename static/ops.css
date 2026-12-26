@@ -29,6 +29,10 @@
 .table-pick strong{font-family:var(--serif);font-size:1.5rem;display:block;line-height:1.1}
 .table-pick small{color:var(--muted);display:block;margin-top:.25rem}
 .table-pick.selected{border-color:var(--caramel);background:var(--bone-2)}
+.qr-recovery{border:1px solid var(--caramel);background:var(--bone-2);
+  border-radius:10px;padding:1rem;margin-top:1rem;color:var(--ink-2)}
+.qr-recovery p{margin:0 0 .8rem}
+.qr-recovery p:last-child{margin-bottom:0}
 
 /* order menu */
 .cat-tabs{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1.2rem;position:sticky;top:64px;
