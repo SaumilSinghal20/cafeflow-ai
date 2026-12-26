@@ -6,7 +6,7 @@ CSS = (ROOT / "static" / "styles.css").read_text()
 class Round6Frontend(unittest.TestCase):
     def test_held_not_confirmed(self):
         self.assertIn("Hold reference", JS)
-        self.assertIn("Not confirmed until paid", JS)
+        self.assertIn("Not confirmed yet. Pay within the time shown to keep your table.", JS)
         # pending card must not claim a booking reference
         pending = JS.split("function showPendingCard")[1].split("function showExpiredCard")[0]
         self.assertNotIn("Booking reference", pending)

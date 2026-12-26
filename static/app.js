@@ -480,7 +480,7 @@ function showPendingCard(r, seatPreference) {
       <div><span>Hold reference</span><strong>${esc(r.confirmation_code)}</strong></div>
       <div><span>Token</span><strong>₹${r.token_amount_paise/100} pending</strong></div>
     </div>
-    <p class="not-confirmed">Not confirmed until paid — check the details above, then pay below. The table is released when the timer ends.</p>`;
+    <p class="not-confirmed">Not confirmed yet. Pay within the time shown to keep your table.</p>`;
   card.classList.remove("hidden");
 }
 function showExpiredCard(r) {
