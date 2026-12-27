@@ -1311,100 +1311,11 @@ window.addEventListener("scroll", () => {
   if (ticking) return; ticking = true;
   requestAnimationFrame(() => {
     const y = window.scrollY;
-    const track = $("#portalTrack");
-    const heroEnd = document.body.classList.contains("portal-on") && track
-      ? track.offsetHeight - window.innerHeight * 0.92
-      : window.innerHeight * 0.72;
+    const heroEnd = window.innerHeight * 0.72;
     $("#topbar").classList.toggle("solid", y > heroEnd);
     ticking = false;
   });
 }, { passive: true });
-
-/* Taj portal-zoom hero: scroll scrubs the blue-hour cafe -> arch -> Taj
-   video; headline/CTA fade as you pass through. Poster paints first;
-   the base64 video asset lazy-loads after window load and decodes to a
-   Blob (snapshot pushes are UTF-8-only, so no binary file). At the top
-   it autoplays muted once as an attract loop; first scroll hands
-   control to the scrub. Reduced-motion / data-saver / 2G keep the
-   static poster hero at normal height. */
-(function initPortal() {
-  const track = $("#portalTrack");
-  const video = $("#portalVideo");
-  if (!track || !video) return;
-  const conn = navigator.connection || {};
-  const saveData = conn.saveData || /(^|-)2g$/.test(conn.effectiveType || "");
-  const stickyOk = window.CSS && CSS.supports("overflow", "clip");
-  if (reducedMotion || saveData || !stickyOk) { video.remove(); return; }
-  document.body.classList.add("portal-on");
-  const inner = track.querySelector(".hero-inner");
-  const cue = track.querySelector(".scroll-cue");
-  const caption = $("#portalCaption");
-  let target = 0, progress = 0, ready = false, auto = true, raf = null;
-  const clamp01 = (v) => Math.min(1, Math.max(0, v));
-  function measure() {
-    const total = track.offsetHeight - window.innerHeight;
-    target = total > 0 ? clamp01(-track.getBoundingClientRect().top / total) : 0;
-    if (window.scrollY > 8 && auto) { auto = false; video.pause(); }
-  }
-  function apply() {
-    track.style.setProperty("--portal-p", progress.toFixed(4));
-    const copy = 1 - clamp01(progress / 0.45);
-    if (inner) {
-      inner.style.opacity = copy.toFixed(3);
-      inner.style.transform = `translateY(${(-46 * progress).toFixed(1)}px)`;
-    }
-    if (cue) cue.style.opacity = (1 - clamp01(progress / 0.18)).toFixed(3);
-    document.body.classList.toggle("portal-copy-gone", progress > 0.35);
-    if (caption) {
-      const show = clamp01((progress - 0.55) / 0.25) * (1 - clamp01((progress - 0.96) / 0.04));
-      caption.style.opacity = show.toFixed(3);
-    }
-    if (ready && !auto && video.duration) {
-      const want = progress * (video.duration - 0.05);
-      if (Math.abs(video.currentTime - want) > 0.04) {
-        try { video.currentTime = want; } catch (e) {}
-      }
-    }
-  }
-  function frame() {
-    progress += (target - progress) * 0.14;
-    if (Math.abs(target - progress) < 0.0005) progress = target;
-    apply();
-    raf = (Math.abs(target - progress) > 0.0005 ||
-           track.getBoundingClientRect().bottom > 0)
-      ? requestAnimationFrame(frame) : null;
-  }
-  function kick() { measure(); if (!raf) raf = requestAnimationFrame(frame); }
-  window.addEventListener("scroll", kick, { passive: true });
-  window.addEventListener("resize", kick);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) video.pause();
-  });
-  kick();
-  function loadVideo() {
-    const s = document.createElement("script");
-    s.src = "/portal-video.js";
-    s.onload = () => {
-      try {
-        const b64 = window.CAFEFLOW_PORTAL_VIDEO_B64 || "";
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        video.src = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
-        video.addEventListener("canplay", () => {
-          ready = true;
-          document.body.classList.add("portal-video-ready");
-          if (auto && window.scrollY <= 8) {
-            video.play().catch(() => {});
-          } else { kick(); }
-        }, { once: true });
-      } catch (e) { /* poster hero remains */ }
-    };
-    document.head.appendChild(s);
-  }
-  if (document.readyState === "complete") loadVideo();
-  else window.addEventListener("load", loadVideo, { once: true });
-})();
 
 function makeDraggable(el) {
   if (!el) return;
