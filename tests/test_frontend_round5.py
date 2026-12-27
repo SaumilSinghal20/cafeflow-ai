@@ -8,7 +8,8 @@ FB = (ROOT / "static" / "img-fallbacks.js").read_text()
 
 class Round5Frontend(unittest.TestCase):
     def test_image_fallbacks_embedded_and_wired(self):
-        self.assertIn('data-fallback="hero"', HTML)
+        # hero poster is inline (portal zoom) — no network, no fallback needed
+        self.assertIn('class="portal-poster" src="data:image/jpeg;base64,', HTML)
         self.assertIn('data-fallback="signature"', HTML)
         self.assertIn('/img-fallbacks.js', HTML)
         self.assertIn("data:image/jpeg;base64,", FB)

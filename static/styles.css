@@ -918,3 +918,51 @@ html[data-theme="dark"] .sale-save{color:var(--green-2)}
   .sale-card h3{font-size:1.08rem}
 }
 .offers-band .sale-card .sale-cta{color:#1d4633}
+
+/* ------------------------------------------------ Taj portal-zoom hero
+   Blue-hour cafe, fairy bokeh, pink-purple sunset through the arch.
+   Track is tall only when JS enables portal mode; no-JS / reduced-motion
+   keep the classic 100svh poster hero. --portal-p is scroll progress. */
+.portal-track{position:relative;--portal-p:0}
+body.portal-on .portal-track{height:260svh}
+body.portal-on .hero{position:sticky;top:0;height:100svh;min-height:100svh}
+.hero-photo img.portal-poster{height:100%;animation:none;
+  transform:scale(calc(1 + var(--portal-p,0)*.22))}
+.hero-photo .portal-video{position:absolute;inset:0;width:100%;height:100%;
+  object-fit:cover;object-position:center;opacity:0;transition:opacity .9s var(--ease);
+  transform:scale(calc(1 + var(--portal-p,0)*.14))}
+body.portal-video-ready .hero-photo .portal-video{opacity:1}
+.hero-photo::after{background:rgba(16,10,14,.30)}
+.portal-arch{position:absolute;left:50%;top:50%;height:min(94svh,150vw);
+  aspect-ratio:9/15.5;transform:translate(-50%,-50%) scale(calc(1 + var(--portal-p,0)*.6));
+  border:1px solid rgba(233,196,106,.55);border-radius:999px 999px 22px 22px;
+  box-shadow:0 0 0 1px rgba(20,12,20,.18),inset 0 0 90px rgba(233,196,106,.10);
+  opacity:calc(.9 - var(--portal-p,0)*1.1);pointer-events:none}
+.portal-caption{position:absolute;left:50%;bottom:7.5rem;transform:translateX(-50%);
+  z-index:2;margin:0;width:max-content;max-width:92vw;text-align:center;
+  font-family:var(--serif);font-style:italic;font-size:clamp(1.3rem,3.4vw,2.2rem);
+  color:#fdf3df;text-shadow:0 2px 26px rgba(20,8,20,.65);opacity:0;pointer-events:none}
+.hero-inner,.scroll-cue{will-change:opacity,transform}
+body.portal-copy-gone .hero-inner,body.portal-copy-gone .scroll-cue{pointer-events:none}
+@media(max-width:640px){
+  .portal-arch{height:min(96svh,168vw)}
+  .portal-caption{bottom:6.2rem}
+}
+@media(prefers-reduced-motion:reduce){
+  body.portal-on .portal-track{height:auto}
+  body.portal-on .hero{position:relative;height:auto}
+  .hero-photo img.portal-poster,.hero-photo .portal-video{transform:none}
+  .portal-arch{display:none}
+}
+/* overflow-x:hidden on body breaks position:sticky (portal hero went
+   blank mid-scroll); clip prevents horizontal overflow without
+   creating a scroll container. */
+body{overflow-x:clip}
+@media(max-width:640px){
+  body.portal-on .hero-inner{padding-top:5.2rem;gap:1.1rem}
+  body.portal-on .hero h1{font-size:2.65rem}
+  body.portal-on .hero .lede{font-size:.98rem;margin:1rem 0 1.2rem}
+  body.portal-on .hero-panel{padding:1rem 1.1rem}
+  body.portal-on .scroll-cue{display:none}
+}
+@media(max-width:640px){body.portal-on .hero-panel-row:last-child{display:none}}
