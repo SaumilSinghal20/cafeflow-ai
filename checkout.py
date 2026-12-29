@@ -123,6 +123,9 @@ def create_checkout(conn, name, phone, res_date, res_time, party_size,
         return d, False
 
     items = items or []
+    if items and not (table_code or "").strip():
+        raise CheckoutError(
+            "Pick a table on the floor plan to pre-order food.")
     code = order_svc.normalize_coupon_codes(coupon_code, coupon_codes)
     if code and not items:
         raise CheckoutError("Add food to use a coupon, or remove the coupon.")
@@ -188,7 +191,7 @@ def create_checkout(conn, name, phone, res_date, res_time, party_size,
     try:
         if line_items:
             table = conn.execute("SELECT * FROM cafe_tables WHERE label=?",
-                                 ((table_code or "W2").strip().upper(),)).fetchone()
+                                 (table_code.strip().upper(),)).fetchone()
             if not table:
                 raise CheckoutError("Pick a table on the floor plan to pre-order food.")
             session = conn.execute(
@@ -277,6 +280,13 @@ def _capture(conn, cp, gateway_payment_id, provider):
         conn.execute("UPDATE reservations SET status='confirmed' WHERE id=?",
                      (cp["reservation_id"],))
         conn.commit()
+        if cp["order_id"] and not res["checkin_pin_hash"]:
+            # Paid pre-order: issue check-in PIN; staff check-in auto-fires it.
+            pin = core._issue_checkin_pin(conn, cp["reservation_id"])
+            conn.commit()
+            res = conn.execute("SELECT * FROM reservations WHERE id=?",
+                               (cp["reservation_id"],)).fetchone()
+            pin_payload = core._checkin_payload(res, pin)
     if cp["order_id"]:
         conn.execute(
             "UPDATE orders SET payment_status='captured' WHERE id=?",
@@ -322,7 +332,7 @@ def _capture(conn, cp, gateway_payment_id, provider):
 
 def pay_checkout(conn, checkout_id, phone, action=None, method=None,
                  razorpay_order_id=None, razorpay_payment_id=None,
-                 razorpay_signature=None, settings=None):
+                 razorpay_signature=None, settings=None, allow_mock=True):
     core.expire_stale_holds(conn)
     cp = conn.execute("SELECT * FROM checkout_payments WHERE id=?",
                       (checkout_id,)).fetchone()
@@ -330,14 +340,26 @@ def pay_checkout(conn, checkout_id, phone, action=None, method=None,
         raise CheckoutError("Checkout not found.", 404)
     if cp["status"] == "captured":
         return _capture(conn, cp, cp["gateway_payment_id"], cp["provider"])
-    if cp["status"] not in ("created", "authorized"):
+    if cp["status"] not in ("created", "authorized", "failed"):
         raise CheckoutError(
             "This checkout has expired and the table was released. "
             "Please book again.", 409)
+    if cp["status"] == "failed":
+        # Failed attempt, customer may retry while the seat hold lives.
+        res = conn.execute("SELECT status FROM reservations WHERE id=?",
+                           (cp["reservation_id"],)).fetchone()
+        if not res or res["status"] == "expired":
+            raise CheckoutError(
+                "This checkout has expired and the table was released. "
+                "Please book again.", 409)
     settings = settings or {}
     enabled = payment_svc.is_enabled(settings)
     if action == "create_order":
         if not enabled:
+            if not allow_mock:
+                raise CheckoutError(
+                    "Online payment is not configured. Please call the cafe.",
+                    503)
             return {"mock": True, "amount_paise": cp["amount_paise"],
                     "checkout_id": cp["id"]}
         client = payment_svc.client_from_settings(settings)
@@ -346,7 +368,8 @@ def pay_checkout(conn, checkout_id, phone, action=None, method=None,
             notes={"cafeflow_checkout_id": str(cp["id"])})
         conn.execute(
             """UPDATE checkout_payments SET gateway_order_id=?,
-               provider='razorpay', method='razorpay' WHERE id=?""",
+               provider='razorpay', method='razorpay', status='created'
+               WHERE id=?""",
             (rzp["id"], cp["id"]))
         conn.commit()
         return {"mock": False, "key_id": settings["key_id"],
@@ -364,12 +387,14 @@ def pay_checkout(conn, checkout_id, phone, action=None, method=None,
             conn.commit()
             raise CheckoutError("Payment verification failed.", 400)
         return _capture(conn, cp, razorpay_payment_id, "razorpay")
-    if method != "mock":
-        raise CheckoutError("Demo payment: send method=mock.", 400)
+    if method != "mock" or not allow_mock:
+        raise CheckoutError(
+            "Demo mock payment is disabled. Please pay online.", 400)
     return _capture(conn, cp, f"mock_checkout_{secrets.token_hex(6)}", "mock")
 
 
-def capture_from_webhook(conn, gateway_order_id, gateway_payment_id, state):
+def capture_from_webhook(conn, gateway_order_id, gateway_payment_id, state,
+                         amount_paise=None):
     cp = None
     if gateway_order_id:
         cp = conn.execute(
@@ -381,7 +406,12 @@ def capture_from_webhook(conn, gateway_order_id, gateway_payment_id, state):
             (gateway_payment_id,)).fetchone()
     if not cp:
         return None
-    if state == "captured" and cp["status"] in ("created", "authorized"):
+    if (state == "captured" and amount_paise is not None
+            and int(amount_paise) != int(cp["amount_paise"])):
+        return {"checkout_id": cp["id"], "state": "amount_mismatch",
+                "note": "Webhook amount does not match checkout amount; "
+                        "not captured."}
+    if state == "captured" and cp["status"] in ("created", "authorized", "failed"):
         core.expire_stale_holds(conn)
         cp = conn.execute("SELECT * FROM checkout_payments WHERE id=?",
                           (cp["id"],)).fetchone()
@@ -389,7 +419,7 @@ def capture_from_webhook(conn, gateway_order_id, gateway_payment_id, state):
             return {"checkout_id": cp["id"], "state": "expired",
                     "note": "Late capture after hold expiry — refund required."}
         _capture(conn, cp, gateway_payment_id, "razorpay")
-    elif state in ("authorized", "failed") and cp["status"] == "created":
+    elif state in ("authorized", "failed") and cp["status"] in ("created", "failed"):
         conn.execute("UPDATE checkout_payments SET status=? WHERE id=?",
                      (state, cp["id"]))
         conn.commit()

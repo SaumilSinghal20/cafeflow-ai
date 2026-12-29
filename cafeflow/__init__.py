@@ -28,6 +28,7 @@ def create_app(config_overrides=None):
     app.config.from_object(Config)
     if config_overrides:
         app.config.update(config_overrides)
+    _harden_secret_key(app)
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -67,6 +68,50 @@ def create_app(config_overrides=None):
         return jsonify({"error": "Something went wrong. Please try again."}), 500
 
     return app
+
+
+def _harden_secret_key(app):
+    """Never sign sessions with the public demo fallback outside local demo.
+
+    On Render/production (or demo off) with no SECRET_KEY env, generate a
+    strong secret persisted next to the DB (shared by gunicorn workers on
+    the instance, rotated when the ephemeral disk resets). Forged cookies
+    signed with the repo-public value are then rejected."""
+    from .config import DEMO_SECRET_KEY
+    secret = app.config.get("SECRET_KEY") or ""
+    production = (app.config.get("IS_RENDER")
+                  or os.environ.get("CAFEFLOW_ENV") == "production"
+                  or not app.config.get("DEMO_MODE"))
+    if secret and secret != DEMO_SECRET_KEY:
+        return
+    if not production:
+        return  # local zero-setup demo only
+    import secrets as _secrets
+    db_dir = os.path.dirname(os.path.abspath(app.config["DB_PATH"]))
+    os.makedirs(db_dir, exist_ok=True)
+    path = os.path.join(db_dir, ".cafeflow_secret_key")
+    try:
+        with open(path) as fh:
+            stored = fh.read().strip()
+        if len(stored) >= 32:
+            app.config["SECRET_KEY"] = stored
+            return
+    except OSError:
+        pass
+    generated = _secrets.token_hex(32)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(generated)
+        app.config["SECRET_KEY"] = generated
+    except FileExistsError:  # another worker won the race; use theirs
+        with open(path) as fh:
+            app.config["SECRET_KEY"] = fh.read().strip()
+    except OSError:
+        app.config["SECRET_KEY"] = generated
+    app.logger.warning(
+        "SECRET_KEY env not set: using generated per-instance secret. "
+        "Set SECRET_KEY in the host environment for stable sessions.")
 
 
 def _ensure_database(app):

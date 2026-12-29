@@ -56,7 +56,7 @@ class TestPaymentsPhase(ApiTestBase):
         paid = self.pay(r.json["checkout_id"])
         self.assertEqual(paid.status_code, 200, paid.json)
         self.assertEqual(paid.json["reservation_status"], "confirmed")
-        self.assertFalse(paid.json.get("checkin_pin"))  # no token, no PIN
+        self.assertTrue(paid.json.get("checkin_pin"))  # PIN fires pre-order at check-in
         me = self.client.get("/api/auth/customer/me").json["customer"]
         self.assertEqual(me["welcome_coupon"]["status"], "used")
         # Second use rejected.

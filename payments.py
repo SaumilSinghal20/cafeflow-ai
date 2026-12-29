@@ -203,6 +203,12 @@ def confirm_checkout(conn, order_id, razorpay_order_id, razorpay_payment_id,
         "SELECT * FROM payments WHERE order_id = ?", (order_id,)).fetchone()
     if not payment or payment["gateway_order_id"] != razorpay_order_id:
         raise PaymentError("Payment does not match this order.")
+    if razorpay_payment_id and conn.execute(
+            """SELECT 1 FROM payments WHERE gateway_payment_id=?
+               AND order_id<>?""",
+            (razorpay_payment_id, order_id)).fetchone():
+        raise PaymentError(
+            "This payment has already been used for another order.")
     if not verify_checkout_signature(razorpay_order_id, razorpay_payment_id,
                                      signature, key_secret):
         _set_payment_state(conn, order_id, "failed", razorpay_payment_id)
@@ -249,12 +255,21 @@ def handle_webhook(conn, payload, event_id):
         if state0:
             import checkout as checkout_svc
             hit = checkout_svc.capture_from_webhook(
-                conn, gateway_order_id, gateway_payment_id, state0)
+                conn, gateway_order_id, gateway_payment_id, state0,
+                amount_paise=entity.get("amount"))
             if hit:
                 return {"duplicate": False, "event": event_type,
                         "matched": True, **hit}
         return {"duplicate": False, "event": event_type, "matched": False}
 
+    if (event_type == "payment.captured" and entity.get("amount") is not None):
+        order_amt = conn.execute(
+            "SELECT total_paise FROM orders WHERE id=?",
+            (payment["order_id"],)).fetchone()
+        if order_amt and int(entity["amount"]) != int(order_amt[0]):
+            return {"duplicate": False, "event": event_type,
+                    "matched": True, "order_id": payment["order_id"],
+                    "state": "amount_mismatch"}
     state = {
         "payment.captured": "captured",
         "payment.authorized": "authorized",
@@ -266,7 +281,7 @@ def handle_webhook(conn, payload, event_id):
         # Authorized after captured must not downgrade the order.
         order = conn.execute("SELECT payment_status FROM orders WHERE id = ?",
                              (payment["order_id"],)).fetchone()
-        if not (state == "authorized"
+        if not (state in ("authorized", "failed")
                 and order["payment_status"] in PAID_STATUSES):
             _set_payment_state(conn, payment["order_id"], state,
                                gateway_payment_id)

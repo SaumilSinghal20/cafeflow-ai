@@ -112,49 +112,63 @@ def ensure_theme_schema(conn):
     conn.commit()
 
 
-def _parse_dates(text, pack):
-    """Extract '24-26 Dec' / '24 Dec to 26 Dec' / '25 Dec' / ISO dates.
-    Defaults: festival-ish window starting today for 3 days."""
-    low = text.lower()
-    today = core.today()
+def _parse_dates(text, pack, today=None):
+    """Extract '24-26 Dec' / '30 Dec - 2 Jan' / '25 Dec' / ISO / weekend.
+
+    `today` is injectable for deterministic tests. Impossible dates
+    (28-30 Feb) raise ThemeError, never an unhandled ValueError.
+    Cross-year ranges roll the end into the next year; a range clearly
+    in the past (>30 days) is read as next year's festival."""
+    low = (text or "").lower()
+    today = today or core.today()
+
+    def mk(year, month, day):
+        try:
+            return date(year, month, day)
+        except ValueError:
+            raise ThemeError(
+                f"That date does not exist ({day} "
+                f"{list(MONTHS)[month - 1].title()}). "
+                "Please check the dates.")
+
+    def resolve(start, end):
+        # End before start in calendar terms = spans New Year.
+        if end < start:
+            end = mk(end.year + 1, end.month, end.day)
+        if end < today - timedelta(days=30):
+            start = mk(start.year + 1, start.month, start.day)
+            end = mk(end.year + 1, end.month, end.day)
+        return start, end
+
     iso = re.findall(r"(\d{4})-(\d{2})-(\d{2})", low)
-    if len(iso) >= 2:
-        return (date(*map(int, iso[0])), date(*map(int, iso[1])))
-    if len(iso) == 1:
-        d = date(*map(int, iso[0]))
-        return d, d
+    if iso:
+        dates = [mk(*map(int, d)) for d in iso[:2]]
+        return dates[0], dates[-1]
     m = re.search(
         r"(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*"
         r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", low)
     if m:
         month = MONTHS[m.group(3)]
-        year = today.year
-        start = date(year, month, int(m.group(1)))
-        end = date(year, month, int(m.group(2)))
-        if end < today - timedelta(days=30):  # clearly next year's festival
-            start = start.replace(year=year + 1)
-            end = end.replace(year=year + 1)
-        return start, end
+        return resolve(mk(today.year, month, int(m.group(1))),
+                       mk(today.year, month, int(m.group(2))))
     m = re.search(
         r"(\d{1,2})\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
         r"(?:\s*(?:-|–|to)\s*(\d{1,2})\s*"
         r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))?", low)
     if m:
-        start = date(today.year, MONTHS[m.group(2)], int(m.group(1)))
-        if m.group(3):
-            end = date(today.year, MONTHS[m.group(4)], int(m.group(3)))
-        else:
-            end = start
-        if end < today - timedelta(days=30):
-            start = start.replace(year=start.year + 1)
-            end = end.replace(year=end.year + 1)
-        return start, end
+        start = mk(today.year, MONTHS[m.group(2)], int(m.group(1)))
+        end = (mk(today.year, MONTHS[m.group(4)], int(m.group(3)))
+               if m.group(3) else start)
+        return resolve(start, end)
     if "weekend" in low:
-        offset = (5 - today.weekday()) % 7
-        start = today + timedelta(days=offset)
+        wd = today.weekday()  # Mon=0 ... Sat=5, Sun=6
+        if wd == 5:
+            return today, today + timedelta(days=1)
+        if wd == 6:
+            return today, today  # this weekend = today, not next week
+        start = today + timedelta(days=5 - wd)
         return start, start + timedelta(days=1)
     return today, today + timedelta(days=2)
-
 
 def parse_theme_prompt(prompt, conn=None, settings=None,
                        spotlight_item_id=None):

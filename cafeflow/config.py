@@ -5,9 +5,32 @@ import os
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _is_render():
+    return bool(os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL"))
+
+
+def _demo_default():
+    # Explicit env wins. On Render/production demo is OFF by default; the
+    # public demo service opts in with CAFEFLOW_DEMO_MODE=1 (render.yaml).
+    # Local dev keeps zero-setup demo.
+    v = os.environ.get("CAFEFLOW_DEMO_MODE")
+    if v is not None:
+        return v == "1"
+    if _is_render() or os.environ.get("CAFEFLOW_ENV") == "production":
+        return False
+    return True
+
+
+DEMO_SECRET_KEY = "cafeflow-demo-secret-change-me-in-production"
+
+
 class Config:
-    SECRET_KEY = os.environ.get(
-        "SECRET_KEY", "cafeflow-demo-secret-change-me-in-production")
+    # Public fallback is LOCAL DEMO ONLY. create_app replaces it with a
+    # generated per-instance secret on Render/production (fail closed:
+    # cookies forged with the public value are rejected). Set SECRET_KEY
+    # in the host env for stable sessions across restarts/instances.
+    SECRET_KEY = os.environ.get("SECRET_KEY", DEMO_SECRET_KEY)
+    IS_RENDER = _is_render()
     SESSION_COOKIE_NAME = "cafeflow_session"
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
@@ -30,7 +53,12 @@ class Config:
     PEAK_DEPOSIT_ENABLED = os.environ.get("CAFEFLOW_PEAK_DEPOSIT", "0") == "1"
     # Demo mode exposes GET /api/order/demo-tables (table tokens for the
     # no-QR demo picker). MUST be 0 for a real cafe — tokens only via QR print.
-    DEMO_MODE = os.environ.get("CAFEFLOW_DEMO_MODE", "1") == "1"
+    DEMO_MODE = _demo_default()
+    # Trusted reverse-proxy hops for X-Forwarded-For. Render's edge appends
+    # the real client IP, so with 1 hop the LAST entry is trustworthy and
+    # a spoofed prefix is ignored. Locally 0 = header ignored entirely.
+    TRUSTED_PROXY_HOPS = int(os.environ.get(
+        "CAFEFLOW_TRUSTED_PROXY_HOPS", "1" if _is_render() else "0"))
     # Stable printed table-QR tokens are HMACs of the table label with this
     # secret, so they survive DB reseeds/deploys. Demo default is public and
     # labelled; production MUST set a long random CAFEFLOW_QR_SECRET.

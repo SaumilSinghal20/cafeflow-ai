@@ -186,13 +186,15 @@ if __name__ == "__main__":
 
 class TestAggregateLockout(LoginSecurityBase):
     def test_ip_rotation_still_locks_username(self):
-        # Simulate rotating IPs via X-Forwarded-For.
+        # Behind one trusted proxy (Render): proxy appends real client IP
+        # as last XFF entry; rotating real IPs still hit aggregate cap.
+        self.app.config["TRUSTED_PROXY_HOPS"] = 1
         codes = []
         for i in range(15):
             r = self.client.post(
                 "/api/staff/login",
                 json={"username": "rotating-probe", "password": "bad"},
-                headers={"X-Forwarded-For": f"10.0.0.{i}"})
+                headers={"X-Forwarded-For": f"1.2.3.4, 10.0.0.{i}"})
             codes.append(r.status_code)
         self.assertEqual(codes[:14], [401] * 14)
         self.assertEqual(codes[14], 429)

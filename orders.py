@@ -186,11 +186,50 @@ def _now():
     return core.cafe_now().replace(tzinfo=None).isoformat(timespec="seconds")
 
 
+def _session_token_hash(token):
+    return hashlib.sha256(str(token).encode()).hexdigest()
+
+
+def _issue_session_token(conn, session_id):
+    """Unguessable per-session credential, returned as '<id>.<token>' in
+    the session_id field. Only its hash is stored. Guessing sequential
+    ids (1, 2, 3...) no longer grants ordering under another guest."""
+    token = secrets.token_urlsafe(24)
+    conn.execute("UPDATE table_sessions SET session_token_hash=? WHERE id=?",
+                 (_session_token_hash(token), session_id))
+    conn.commit()
+    return f"{session_id}.{token}"
+
+
+def resolve_session(conn, session_ref, require_open=True):
+    """Validate '<id>.<token>' session credential -> session row or None."""
+    ref = str(session_ref or "")
+    if "." not in ref:
+        return None
+    sid, _, token = ref.partition(".")
+    if not sid.isdigit() or not token:
+        return None
+    q = "SELECT * FROM table_sessions WHERE id=?"
+    if require_open:
+        q += " AND status='open'"
+    row = conn.execute(q, (int(sid),)).fetchone()
+    if not row or not row["session_token_hash"]:
+        return None
+    if not secrets.compare_digest(_session_token_hash(token),
+                                  row["session_token_hash"]):
+        return None
+    return row
+
+
 def ensure_order_schema(conn, qr_secret=None):
     """Create order tables + seed menu/tables if missing. Idempotent;
     safe to run on every app startup (Render free tier reseeds anyway)."""
     conn.executescript(ORDER_SCHEMA)
     coupons.ensure_coupon_schema(conn)
+    scols = [r[1] for r in conn.execute("PRAGMA table_info(table_sessions)")]
+    if scols and "session_token_hash" not in scols:
+        conn.execute("ALTER TABLE table_sessions "
+                     "ADD COLUMN session_token_hash TEXT")
     for col, ddl in [("booking_token_adjustment_paise",
                       "INTEGER NOT NULL DEFAULT 0"),
                      ("token_excess_paise", "INTEGER NOT NULL DEFAULT 0"),
@@ -366,7 +405,7 @@ def open_session(conn, table_label, token, name, phone, consent=False):
     ).fetchone()
     returning = bool(existing_customer and (customer["visit_count"] or 0) > 0)
     return {
-        "session_id": session["id"],
+        "session_id": _issue_session_token(conn, session["id"]),
         "table_label": table["label"],
         "zone": table["zone"],
         "customer": {
@@ -574,9 +613,7 @@ def public_price_preview(priced):
 
 def preview_order_coupon(conn, session_id, items, coupon_code=None,
                          gst_rate=GST_RATE_DEFAULT, coupon_codes=None):
-    session = conn.execute(
-        "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
-        (session_id,)).fetchone()
+    session = resolve_session(conn, session_id)
     if not session:
         raise OrderError("Session not found or closed. Please scan the table QR again.")
     priced = price_cart(conn, items, coupon_code, session["phone"],
@@ -634,7 +671,8 @@ def _order_dict(conn, order_row):
 
 
 def place_order(conn, session_id, items, payment_method, idempotency_key,
-                coupon_code=None, gst_rate=GST_RATE_DEFAULT, coupon_codes=None):
+                coupon_code=None, gst_rate=GST_RATE_DEFAULT, coupon_codes=None,
+                allow_mock=True):
     """Place a QR order in one transaction. Server computes all money.
     online_mock: auto-paid -> accepted (kitchen queue).
     cash_counter: payment pending -> placed (staff accept fires kitchen)."""
@@ -644,6 +682,10 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
         "SELECT * FROM orders WHERE idempotency_key = ?", (idempotency_key,)
     ).fetchone()
     if existing:
+        owner = resolve_session(conn, session_id, require_open=False)
+        if not owner or owner["id"] != existing["session_id"]:
+            raise OrderError(
+                "Session not found or closed. Please scan the table QR again.")
         d = _order_dict(conn, existing)
         d["idempotent_replay"] = True
         return d, False
@@ -651,10 +693,11 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
     if payment_method not in ("online_mock", "cash_counter", "razorpay"):
         raise OrderError(
             "payment_method must be 'online_mock', 'cash_counter' or 'razorpay'.")
-    session = conn.execute(
-        "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
-        (session_id,),
-    ).fetchone()
+    if payment_method == "online_mock" and not allow_mock:
+        raise OrderError(
+            "Demo mock payment is disabled. Please pay online or at the "
+            "counter.")
+    session = resolve_session(conn, session_id)
     if not session:
         raise OrderError("Session not found or closed. Please scan the table QR again.")
     priced = price_cart(conn, items, coupon_code, session["phone"],
@@ -785,7 +828,8 @@ def place_order(conn, session_id, items, payment_method, idempotency_key,
 
 def order_status(conn, order_id, session_id):
     order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-    if not order or str(order["session_id"]) != str(session_id):
+    session = resolve_session(conn, session_id, require_open=False)
+    if not order or not session or order["session_id"] != session["id"]:
         raise OrderNotFoundError("Order not found for this session.")
     d = _order_dict(conn, order)
     if order["status"] in ("placed", "accepted", "preparing"):
@@ -939,22 +983,20 @@ def create_service_request(conn, session_id, kind):
     """Silent service buttons from the order page (no shouting across cafe)."""
     if kind not in SERVICE_KINDS:
         raise OrderError("Unknown service request.")
-    session = conn.execute(
-        "SELECT * FROM table_sessions WHERE id = ? AND status = 'open'",
-        (session_id,)).fetchone()
+    session = resolve_session(conn, session_id)
     if not session:
         raise OrderError("Session not found or closed. Please scan the table QR again.")
     # One open request of each kind per session — button mashing is one call.
     existing = conn.execute(
         """SELECT * FROM service_requests
            WHERE session_id = ? AND kind = ? AND status = 'open'""",
-        (session_id, kind)).fetchone()
+        (session["id"], kind)).fetchone()
     if existing:
         return _service_dict(conn, existing), False
     cur = conn.execute(
         """INSERT INTO service_requests (session_id, table_id, kind, created_at)
            VALUES (?, ?, ?, ?)""",
-        (session_id, session["table_id"], kind, _now()))
+        (session["id"], session["table_id"], kind, _now()))
     conn.commit()
     row = conn.execute("SELECT * FROM service_requests WHERE id = ?",
                        (cur.lastrowid,)).fetchone()

@@ -236,6 +236,7 @@ def create_reservation():
             table_code=data.get("table_code"),
             token_amount_paise=token_amount,
             messaging_settings=messaging.settings_from_config(cfg),
+            expose_demo_code=bool(cfg.get("DEMO_MODE")),
         )
         return jsonify(r), 201
     except core.SlotFullError as e:
@@ -266,28 +267,85 @@ def pay_token(reservation_id):
     if not row or row["phone"] != flask_session.get("customer_phone"):
         return error("Reservation not found.", 404)
     settings = pay_svc.settings_from_config(current_app.config)
+    enabled = pay_svc.is_enabled(settings)
+    allow_mock = bool(current_app.config.get("DEMO_MODE")) and not enabled
     if data.get("action") == "create_order":
-        if not pay_svc.is_enabled(settings):
+        if not enabled:
+            if not allow_mock:
+                return error("Online payment is not configured. "
+                             "Please call the cafe.", 503)
             return jsonify({"mock": True,
                             "amount_paise": row["token_amount_paise"]})
         client = pay_svc.client_from_settings(settings)
         try:
-            order = client.create_order(row["token_amount_paise"],
-                                        f"token-{reservation_id}")
+            order = client.create_order(
+                row["token_amount_paise"], f"token-{reservation_id}",
+                notes={"cafeflow_reservation_id": str(reservation_id)})
         except pay_svc.PaymentError as e:
             return error(str(e), 502)
+        # Bind gateway order -> THIS reservation + amount server-side.
+        # Verification below requires this exact binding, so a payment
+        # made for another booking cannot confirm this one.
+        import checkout as _co  # noqa: F401  (schema owner)
+        existing = db.execute(
+            """SELECT id FROM checkout_payments
+               WHERE reservation_id=? AND purpose='reservation_token'
+                 AND status IN ('created','authorized','failed')
+               ORDER BY id DESC LIMIT 1""", (reservation_id,)).fetchone()
+        if existing:
+            db.execute(
+                """UPDATE checkout_payments SET gateway_order_id=?,
+                   provider='razorpay', status='created',
+                   amount_paise=?, token_amount_paise=? WHERE id=?""",
+                (order["id"], row["token_amount_paise"],
+                 row["token_amount_paise"], existing["id"]))
+        else:
+            db.execute(
+                """INSERT INTO checkout_payments(purpose,reservation_id,phone,
+                   token_amount_paise,food_amount_paise,amount_paise,status,
+                   provider,gateway_order_id,idempotency_key,created_at)
+                   VALUES('reservation_token',?,?,?,0,?,'created','razorpay',
+                          ?,?,?)""",
+                (reservation_id, row["phone"], row["token_amount_paise"],
+                 row["token_amount_paise"], order["id"],
+                 f"token-order-{reservation_id}-{order['id']}", core._now()))
+        db.commit()
         return jsonify({"mock": False, "key_id": settings["key_id"],
                         "razorpay_order_id": order["id"],
                         "amount_paise": row["token_amount_paise"]})
     payment_id = None
-    if pay_svc.is_enabled(settings):
+    if enabled:
+        bound = db.execute(
+            """SELECT * FROM checkout_payments
+               WHERE reservation_id=? AND gateway_order_id=?
+                 AND amount_paise=? ORDER BY id DESC LIMIT 1""",
+            (reservation_id, data.get("razorpay_order_id"),
+             row["token_amount_paise"])).fetchone()
+        if not bound:
+            return error(
+                "Payment does not match this booking. Please retry "
+                "payment from this booking.", 400)
+        if data.get("razorpay_payment_id") and db.execute(
+                """SELECT 1 FROM checkout_payments
+                   WHERE gateway_payment_id=? AND reservation_id<>?""",
+                (data.get("razorpay_payment_id"), reservation_id)).fetchone():
+            return error(
+                "This payment has already confirmed another booking.", 400)
         if not pay_svc.verify_checkout_signature(
                 data.get("razorpay_order_id"), data.get("razorpay_payment_id"),
                 data.get("razorpay_signature"), settings["key_secret"]):
+            db.execute("UPDATE checkout_payments SET status='failed' "
+                       "WHERE id=?", (bound["id"],))
+            db.commit()
             return error("Payment verification failed.", 400)
         payment_id = data.get("razorpay_payment_id")
-    elif data.get("method") != "mock":
-        return error("Demo payment: send method=mock.", 400)
+        db.execute(
+            """UPDATE checkout_payments SET status='captured',
+               gateway_payment_id=?, paid_at=? WHERE id=?""",
+            (payment_id, core._now(), bound["id"]))
+        db.commit()
+    elif data.get("method") != "mock" or not allow_mock:
+        return error("Demo mock payment is disabled. Please pay online.", 400)
     else:
         payment_id = f"mock-token-{reservation_id}"
     try:
@@ -374,7 +432,10 @@ def checkout_pay(checkout_id):
             razorpay_order_id=data.get("razorpay_order_id"),
             razorpay_payment_id=data.get("razorpay_payment_id"),
             razorpay_signature=data.get("razorpay_signature"),
-            settings=pay_svc.settings_from_config(current_app.config)))
+            settings=pay_svc.settings_from_config(current_app.config),
+            allow_mock=bool(current_app.config.get("DEMO_MODE"))
+            and not pay_svc.is_enabled(
+                pay_svc.settings_from_config(current_app.config))))
     except checkout_svc.CheckoutError as e:
         return error(str(e), e.status)
     except pay_svc.PaymentError as e:
@@ -383,10 +444,14 @@ def checkout_pay(checkout_id):
 
 @bp.post("/api/reservations/<int:reservation_id>/confirm")
 def confirm_reservation(reservation_id):
+    from ..auth import current_staff
     data = json_body(request)
+    allow_unpaid = bool(current_app.config.get("DEMO_MODE")
+                        or current_staff())
     try:
         return jsonify(core.confirm_reservation(
-            get_db(), reservation_id, data.get("confirm_code")))
+            get_db(), reservation_id, data.get("confirm_code"),
+            allow_unpaid_token=allow_unpaid))
     except ValueError as e:
         return error(str(e), 400)
 
@@ -442,9 +507,28 @@ def whatsapp_inbound():
 
 @bp.post("/api/redeem")
 def redeem():
+    """Redeeming burns a customer's coupon: require the signed-in
+    customer (phone must match session) or staff. Knowing a phone
+    number + code is not enough."""
+    from flask import session as flask_session
+    from ..auth import current_staff
     data = json_body(request)
+    phone = str(data.get("phone") or "").strip()
+    if current_staff():
+        pass  # staff may redeem at billing for the guest
+    elif flask_session.get("customer_id"):
+        session_phone = str(flask_session.get("customer_phone") or "")
+        if phone and phone != session_phone:
+            return error(
+                "You can only redeem coupons for your own phone number.",
+                403)
+        phone = session_phone
+    else:
+        return error(
+            "Please sign in with your phone to redeem a coupon.",
+            401, auth_required=True)
     try:
         return jsonify(core.redeem_coupon(
-            get_db(), data.get("coupon_code"), data.get("phone")))
+            get_db(), data.get("coupon_code"), phone))
     except core.RedemptionError as e:
         return error(str(e), 400)

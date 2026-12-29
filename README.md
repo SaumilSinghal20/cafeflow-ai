@@ -241,3 +241,17 @@ multi-cafe tenancy.
   logged in `message_log` with the phone masked to last 4.
 - All keys are server-side env only, never logged or returned;
   `/api/health` and admin status show configured booleans only.
+
+## Production security env (required)
+
+- `SECRET_KEY` — long random value in the host environment (Render:
+  generateValue in `render.yaml`). The repo fallback is local-demo only;
+  on Render/production the app generates a per-instance secret if unset,
+  so cookies forged with the public value are rejected.
+- `CAFEFLOW_DEMO_MODE` — defaults OFF on Render/production. The public
+  pitch demo sets `=1` explicitly; a real cafe must leave it `0`
+  (hides demo login codes/table picker, disables mock payments and
+  demo confirm codes, forces demo-password change).
+- `CAFEFLOW_QR_SECRET` — long random; rotation invalidates printed QRs.
+- `CAFEFLOW_TRUSTED_PROXY_HOPS=1` on Render (rate limits use the
+  proxy-appended client IP; spoofed `X-Forwarded-For` prefixes ignored).

@@ -119,6 +119,15 @@ def owner_required(view):
 
 
 def client_ip():
-    # Render sits behind a proxy; first X-Forwarded-For entry is the client.
-    fwd = request.headers.get("X-Forwarded-For", "")
-    return fwd.split(",")[0].strip() if fwd else (request.remote_addr or "unknown")
+    """Rate-limit identity. X-Forwarded-For is caller-spoofable, so it is
+    honoured only for the configured number of trusted proxy hops: each
+    trusted proxy appends the address it saw, so the real client is the
+    entry `hops` from the end. hops=0 (local) ignores the header."""
+    hops = int(current_app.config.get("TRUSTED_PROXY_HOPS", 0) or 0)
+    if hops > 0:
+        parts = [p.strip() for p in
+                 request.headers.get("X-Forwarded-For", "").split(",")
+                 if p.strip()]
+        if len(parts) >= hops:
+            return parts[-hops]
+    return request.remote_addr or "unknown"

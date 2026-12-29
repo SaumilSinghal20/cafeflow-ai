@@ -71,8 +71,11 @@ def payment_config():
     return jsonify({
         "razorpay_enabled": enabled,
         "key_id": settings["key_id"] if enabled else None,
-        "mock_online_label": None if enabled else
-        "Demo payment — no real money. Configure Razorpay test keys to enable UPI/card.",
+        "mock_online_label": None if enabled else (
+            "Demo payment — no real money. Configure Razorpay test keys "
+            "to enable UPI/card."
+            if current_app.config.get("DEMO_MODE") else
+            "Online payment unavailable — please pay at the counter."),
     })
 
 
@@ -106,6 +109,9 @@ def place_order():
             coupon_code=data.get("coupon_code"),
             coupon_codes=data.get("coupon_codes"),
             gst_rate=current_app.config["GST_RATE"],
+            allow_mock=bool(current_app.config.get("DEMO_MODE"))
+            and not payment_svc.is_enabled(
+                payment_svc.settings_from_config(current_app.config)),
         )
         if data.get("payment_method") == "razorpay":
             settings = payment_svc.settings_from_config(current_app.config)

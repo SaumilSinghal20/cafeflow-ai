@@ -145,7 +145,13 @@ class TestHighlightAndDishOffer(CouponBuilderBase):
             "prompt": "highlight Basque Cheesecake this weekend"})
         self.assertEqual(r.status_code, 200, r.json)
         self.assertEqual(r.json["item_name"], "Basque Cheesecake")
-        created = self.client.post("/api/owner/highlights", json=r.json)
+        # Deterministic on any weekday: owner-editable preview dates are
+        # set to a live window (weekend parsing itself is unit-tested
+        # with an injected clock in test_security_fixes).
+        payload = dict(r.json)
+        payload["starts_on"] = core.today().isoformat()
+        payload["ends_on"] = (core.today() + timedelta(days=2)).isoformat()
+        created = self.client.post("/api/owner/highlights", json=payload)
         self.assertEqual(created.status_code, 201, created.json)
         items = self.menu()
         self.assertEqual(items[0]["name"], "Basque Cheesecake")

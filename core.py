@@ -456,7 +456,8 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
                        source_ip=None, hold_minutes=0, free_party_cap=None,
                        walkin_buffer_fraction=0.0, deposit_paid=False,
                        table_code=None, token_amount_paise=0,
-                       messaging_settings=None, notify=True, token_checkout=False):
+                       messaging_settings=None, notify=True, token_checkout=False,
+                       expose_demo_code=False):
     """Create a reservation. Defaults preserve the original demo behaviour
     (instant confirm, full capacity); the Flask API passes the anti-prank
     policy (hold_minutes=10, free_party_cap=6, walkin_buffer_fraction=0.20).
@@ -617,7 +618,10 @@ def create_reservation(conn, name, phone, res_date, res_time, party_size,
         result.update(_checkin_payload(row, checkin_pin))
     if hold_minutes:
         result["hold_expires_at"] = hold_expires
-        result["demo_confirm_code"] = confirm_code  # DEMO ONLY, see above
+        if expose_demo_code:
+            # Explicit demo mode only: in production the code travels by
+            # WhatsApp/SMS and is never returned to the booking caller.
+            result["demo_confirm_code"] = confirm_code
         result["confirm_within_minutes"] = hold_minutes
     return result
 
@@ -690,6 +694,12 @@ def pay_reservation_token(conn, reservation_id, payment_id=None):
     if row["status"] != "hold" or row["token_status"] != "pending":
         raise ValueError("This reservation is not awaiting a token payment "
                          "(the hold may have expired). Please book again.")
+    if payment_id and conn.execute(
+            "SELECT 1 FROM reservations WHERE token_payment_id=? AND id<>?",
+            (payment_id, reservation_id)).fetchone():
+        raise ValueError(
+            "This payment has already confirmed another booking. "
+            "One payment confirms one booking.")
     conn.execute("""UPDATE reservations SET status='confirmed',
                     token_status='paid', token_payment_id=? WHERE id=?""",
                  (payment_id, reservation_id))
@@ -761,9 +771,17 @@ def check_in_reservation(conn, reference=None, phone=None, pin=None,
         raise CheckinError(
             f"This booking is {row['status']} and cannot be checked in. "
             "No token credit applies.", 409)
-    if row["status"] != "confirmed" or row["token_status"] != "paid":
+    has_paid_preorder = bool(conn.execute(
+        """SELECT 1 FROM orders WHERE reservation_id=? AND kind='preorder'
+           AND status='scheduled' AND payment_status IN ('paid','captured')
+           LIMIT 1""", (row["id"],)).fetchone()) \
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='orders'").fetchone() else False
+    if row["status"] != "confirmed" or not (
+            row["token_status"] == "paid" or has_paid_preorder):
         raise CheckinError(
-            "This booking has no paid token to check in against.", 409)
+            "This booking has no paid token or pre-order to check in "
+            "against.", 409)
     if row["checkin_status"] in ("checked_in", "redeemed") or row["checked_in_at"]:
         raise CheckinError(
             "This PIN has already been used — the guest is checked in. "
@@ -807,6 +825,18 @@ def check_in_reservation(conn, reference=None, phone=None, pin=None,
            checked_in_at=?, checked_in_by=?, checkin_attempts=0,
            checkin_locked_until=NULL WHERE id=?""",
         (_now(), staff_username, row["id"]))
+    # Auto-fire paid pre-orders at check-in (customer copy promises this;
+    # staff no longer need the manual Fire button for checked-in guests).
+    fired = 0
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='orders'").fetchone():
+        cur = conn.execute(
+            """UPDATE orders SET status='accepted', accepted_at=?
+               WHERE reservation_id=? AND kind='preorder'
+                 AND status='scheduled'
+                 AND payment_status IN ('paid','captured')""",
+            (_now(), row["id"]))
+        fired = cur.rowcount
     conn.commit()
     return {"id": row["id"], "status": "checked_in",
             "confirmation_code": row["confirmation_code"],
@@ -815,6 +845,7 @@ def check_in_reservation(conn, reference=None, phone=None, pin=None,
             "party_size": row["party_size"], "table_code": row["table_code"],
             "token_credit_paise": row["token_amount_paise"],
             "checked_in_by": staff_username,
+            "preorders_fired": fired,
             "message": (f"Checked in. ₹{row['token_amount_paise'] // 100} token "
                         f"credit is locked to table {row['table_code']} and "
                         "will be deducted from the first bill.")}
@@ -827,7 +858,11 @@ def awaiting_checkins(conn):
         """SELECT id, name, phone, date, time, party_size, confirmation_code,
                   table_code, token_amount_paise, checkin_status, checked_in_at
            FROM reservations
-           WHERE date=? AND status='confirmed' AND token_status='paid'
+           WHERE date=? AND status='confirmed'
+             AND (token_status='paid' OR EXISTS (
+               SELECT 1 FROM orders o WHERE o.reservation_id=reservations.id
+                 AND o.kind='preorder' AND o.status='scheduled'
+                 AND o.payment_status IN ('paid','captured')))
            ORDER BY time, id""", (today().isoformat(),)).fetchall()
     return {"date": today().isoformat(),
             "bookings": [dict(r) for r in rows]}
@@ -1177,7 +1212,8 @@ def cancel_reservation_policy(conn, row):
             else "kept"), False
 
 
-def confirm_reservation(conn, reservation_id, confirm_code):
+def confirm_reservation(conn, reservation_id, confirm_code,
+                        allow_unpaid_token=False):
     """Hold -> confirmed with the code sent to the customer's phone."""
     expire_stale_holds(conn)
     row = conn.execute("SELECT * FROM reservations WHERE id = ?",
@@ -1191,6 +1227,12 @@ def confirm_reservation(conn, reservation_id, confirm_code):
     if row["status"] != "hold":
         raise ValueError(
             f"This hold has {row['status']}. Please book again.")
+    if row["token_status"] == "pending" and not allow_unpaid_token:
+        # A token booking confirms only when the token is PAID (or staff /
+        # explicit demo override upstream). The hold code alone is not payment.
+        raise ValueError(
+            "Token payment is still pending. Pay the token to confirm "
+            "this booking.")
     if not confirm_code or str(confirm_code).strip() != (row["confirm_code"] or ""):
         raise ValueError("Wrong confirmation code. Check the code sent to your phone.")
     conn.execute("UPDATE reservations SET status = 'confirmed' WHERE id = ?",
